@@ -65,6 +65,8 @@ user-invocable: false
 - baseline と、収束判定のテストの条件を省く
 - 出力の Assumptions に `テストコマンド未検出` と書く
 
+linter がどれにも当たらないときは、収束判定の lint green の条件を省き、出力の `Lint:` を `未検出` にする（実行していない lint を PASS と書くと、呼び出し元が lint 済みと読む）。
+
 ## 手順
 
 ### 反復1（一発収束を狙う）
@@ -217,7 +219,7 @@ Iterations:  {1|2} / 2
 Converged:   YES / NO (stopped)
 Circuit-Break: {YES|NO}
 Tests:       PASS / FAIL
-Lint:        PASS / FAIL
+Lint:        PASS / FAIL / 未検出
 Blockers:    {n} remaining
 Commits:     {hashes or "none (理由)"}
 Checkpoint:  {path} (completed: {true|false})
