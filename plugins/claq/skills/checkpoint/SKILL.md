@@ -40,7 +40,7 @@ completed: false
 - red_baseline={テスト失敗シグネチャ, ...|-}
 
 ## 反復履歴
-- iter{n} | blockers={[{blockerシグネチャ, ...}] or -} | tests={PASS({件数})|FAIL:{テスト失敗シグネチャ, ...}} | lint={PASS|FAIL} | scope={OK|VIOLATION|-} | result={converged|not-converged|circuit-break|stopped} | rootcause={1行 or -}
+- iter{n} | blockers={[{blockerシグネチャ, ...}] or -} | tests={PASS({件数})|FAIL:{テスト失敗シグネチャ, ...}} | lint={PASS|FAIL|未検出} | scope={OK|VIOLATION|-} | result={converged|not-converged|circuit-break|stopped} | rootcause={1行 or -}
 ```
 
 ## 反復履歴の記録ルール
