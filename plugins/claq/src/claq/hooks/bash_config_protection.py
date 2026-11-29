@@ -689,6 +689,27 @@ def _blocked_git_config_message(display_name: str) -> str:
     )
 
 
+def _blocked_conditional_file_message(display_name: str) -> str:
+    """内容次第で保護するファイル（``pyproject.toml`` 等）への Bash 経由の書込みブロック時の理由メッセージを生成する。
+
+    `blocked_message_for_file` は linter 設定を弱める変更向けの文言で、版上げ・依存追加のような
+    正当な変更まで「利用者に頼め」と読ませ、package-upgrade / loop-dev を止めてしまう。Edit/Write は
+    書込み内容を検査して正当な変更を通すため、その経路を案内する。
+
+    Args:
+        display_name: ブロックされたファイルの表示名。
+
+    Returns:
+        ブロック理由の文字列。
+    """
+    return (
+        f"[Hook] BLOCKED: Writing to {display_name} via Bash is not allowed, because the "
+        "hook cannot inspect what a shell command writes. Use the Edit or Write tool instead: "
+        "it inspects the new content and allows ordinary changes such as version bumps and "
+        "dependency edits, blocking only changes that weaken linter/formatter or hook settings."
+    )
+
+
 def _blocked_message(found: str) -> str:
     """保護対象の表示名に対応するブロック理由を選ぶ。
 
@@ -704,6 +725,8 @@ def _blocked_message(found: str) -> str:
         return _blocked_home_log_message(found)
     if found in HOST_SETTINGS_DISPLAY_NAMES:
         return hook_control_blocked_message(found)
+    if normalize_protected_name(found) in CONDITIONALLY_PROTECTED_FILES:
+        return _blocked_conditional_file_message(found)
     return blocked_message_for_file(found)
 
 
