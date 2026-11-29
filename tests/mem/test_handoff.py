@@ -32,7 +32,7 @@
 # | D1 | 存在しない                                   | 拒否   |                                               |
 # | D2 | symlink                                      | 拒否   | is_file は symlink を辿る                     |
 # | D3 | 所有者が別ユーザー                           | 拒否   |                                               |
-# | D4 | stat が失敗（所有者を確認できない）          | 拒否   | race 耐性                                     |
+# | D4 | stat・resolve が失敗（所有者・実体を確認できない） | 拒否 | race 耐性                                   |
 # | D5 | os.getuid が無い環境                         | 所有者検査を飛ばして受理 | st_uid が常に 0 の Windows      |
 # | D6 | 既知 root の外・環境変数なし                 | 拒否   | 任意ファイルを注入の入力にさせない            |
 # | D7 | 既知 host（.claude/projects・.copilot・.codex）配下 | 受理 |                                          |
@@ -326,6 +326,21 @@ class TestTrustedTranscript:
 
         assert (handoff_mod.is_trusted_transcript(path), bool(calls)) == (False, True)
         assert build_handoff({"transcript_path": str(path)}) == ""
+
+    def test_transcript_resolve_failure_is_rejected(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """D4: allowlist 判定用の resolve() が失敗した場合も信頼しない。"""
+        path = _write_transcript(tmp_path, [_user("依頼")])
+        original_resolve = Path.resolve
+
+        def _boom(self: Path, *args: object, **kwargs: object) -> Path:
+            """対象パスの resolve() だけを失敗させる。"""
+            if self == Path(path):
+                raise OSError("resolve failed")
+            return original_resolve(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", _boom)
+
+        assert build_handoff({"transcript_path": path}) == ""
 
     def test_owner_check_is_skipped_where_uid_is_meaningless(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
