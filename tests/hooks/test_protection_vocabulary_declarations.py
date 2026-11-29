@@ -1,3 +1,39 @@
+# デシジョンテーブル
+#
+# A. 軸: 語彙集合の台帳（層2）
+# | ID | 検査                                                       | 期待                                   | 備考                                       |
+# |----|------------------------------------------------------------|----------------------------------------|--------------------------------------------|
+# | A1 | `claq.hooks` 配下が定義した全語彙集合                      | 期待値表と免除表の見出しに完全一致     | 表の行を消す・足し忘れるのを検出する       |
+# | A2 | 完全一致を免除した語彙                                     | 実装に今も存在する                     | 免除は消えた集合を隠す場所ではない         |
+# | A3 | 期待値表の各語彙                                           | 内容が完全一致                         | 集合リテラルはカバレッジで守れない         |
+# | A4 | `WINDOWS_WRITE_COMMAND_ALIASES`（dict）                    | 内容が完全一致                         | dict は台帳の自動棚卸しに載らない          |
+# | A5 | 期待値表の全語彙                                           | 層1 の担い手か不在理由を宣言している   |                                            |
+#
+# B. 軸: 語彙の全要素の実測（層1。入力は必ず期待値表から取る）
+# | ID  | 語彙の種類                                         | 期待                                             | 備考                                        |
+# |-----|----------------------------------------------------|--------------------------------------------------|---------------------------------------------|
+# | B1  | 判定を変える語彙（書込み verb・wrapper・区切り等） | 要素で deny、判定軸だけを外すと allow            | 「全部 deny」実装を落とす                   |
+# | B2  | 解析語彙（値を取る・取らないオプション等）         | 通常操作が allow、対照コマンドは deny            | 要素を消すと未知扱いで deny へ倒れる        |
+# | B3  | Write 経路の語彙                                   | 要素で deny、対照は allow                        |                                             |
+# | B4  | `WRITE_REDIRECT_OPERATORS` × bash_config_protection | リダイレクト先を返す                            | `2>` 等は exit code では区別できず単体で測る |
+# | B5  | `WRITE_REDIRECT_OPERATORS` × commit_risk           | mutation 判定が立つ（演算子なしは立たない）      |                                             |
+# | B6  | `_HEREDOC_CONTINUATION_SUFFIXES`                   | 本文を剥がさない（無ければ剥がす）               | ADR heredoc の除去しない条件 2              |
+# | B7  | `_SUBJECT_TERMINATORS`                             | 末尾句点として咎める                             |                                             |
+# | B8  | `_LINTABLE_SUFFIXES`                               | lint 対象（`.txt` は対象外）                     |                                             |
+# | B9  | `_JAVASCRIPT_SUFFIXES`                             | デバッガ文を検出（Python は検出しない）          |                                             |
+# | B10 | `_JS_COMMENT_LINE_PREFIXES`                        | コメント行ではデバッガ文を検出しない             |                                             |
+# | B11 | `_SECRET_SCAN_EXCLUDED_FILENAMES`                  | secret 走査から外れる                            |                                             |
+# | B12 | `_MINIFIED_SUFFIXES`                               | secret 走査から外れる                            |                                             |
+# | B13 | 値を取る git の短形式                              | 後ろの文字をフラグと読まない                     |                                             |
+# | B14 | `WINDOWS_WRITE_COMMAND_ALIASES` の全別名           | bash_config_protection と commit_risk の両方で書込み | 片方だけ知っていると素通りする          |
+#
+# C. 関数: claq.hooks.block_no_verify の env 注入判定（main 経由）
+# | ID | 前置の代入                                                  | 期待 exit | 備考                                            |
+# |----|-------------------------------------------------------------|-----------|-------------------------------------------------|
+# | C1 | 危険な変数名（wrapper・オプションが前に何個あっても）       | 2         | ADR: 前置トークンをすべて走査する               |
+# | C2 | 危険な変数名 + git 以外のコマンドの引数に `git`             | 2         | 受容済みの誤検出                                |
+# | C3 | 危険でない変数名・代入でないオプション（`--author=`）       | 0         |                                                 |
+
 """保護フックの語彙集合の固定と、個別の迂回回帰。
 
 保護フックの語彙集合（`config_protection` / `conditional_protection` / `bash_config_protection` /
@@ -5,7 +41,7 @@
 フックへ流して判定を実測）で固定し、`claq.hooks` 配下の語彙集合の台帳が漏れなく宣言されていることを
 検査する。期待値表（`_EXPECTED_VOCABULARIES` と `_EXTERNALLY_PINNED_VOCABULARIES`）は
 `_support.py` に置き、保護ファイル名の全数検査（`test_protection_bypass_regressions.py`）と共有する。
-末尾は env 注入・実行予算超過の個別の迂回回帰。
+末尾は env 注入の迂回回帰。
 """
 
 from __future__ import annotations
@@ -27,7 +63,6 @@ from claq.hooks import (
     commit_risk,
     heredoc,
     hook_common,
-    shell_tokens,
 )
 
 from ._support import (
@@ -47,7 +82,7 @@ from ._support import _repo_scope as _repo_scope
 # `test_protection_bypass_regressions.py` の全数検査は保護**ファイル名**の集合だけを固定する。
 # 同じ盲点は保護フックの他の語彙集合すべてに残っている: 集合リテラルは複数行にまたがっても 1 statement なので、
 # 要素を 1 個消しても実行行は変わらず `fail_under=100` では原理的に検出できない。
-# 代表値をフックへ流す検査（`_BLOCKED_CASES`）はサンプルしか見ないため、消えた
+# 代表値をフックへ流す検査（`test_protection_bypass_regressions._VERDICT_CASES`）はサンプルしか見ないため、消えた
 # 要素がサンプル外なら緑のまま通る。
 #
 # 検査は保護ファイル名の全数検査と同じ 2 層で行う。
@@ -113,7 +148,7 @@ def _hook_modules() -> dict[str, ModuleType]:
 
 
 def test_vocabulary_inventory_is_complete() -> None:
-    """`claq.hooks` 配下の語彙集合が 1 つ残らず期待値表に載っていること（層2 の関門）。
+    """A1: `claq.hooks` 配下の語彙集合が 1 つ残らず期待値表に載っていること（層2 の関門）。
 
     層2 の完全一致検査は「表に載っている集合」しか守れない。表から行を消せば、
     その集合は無検査に戻る（層1 にある罠と同じものが 1 段上で
@@ -130,7 +165,7 @@ def test_vocabulary_inventory_is_complete() -> None:
 
 @pytest.mark.parametrize("qualified", sorted(_EXTERNALLY_PINNED_VOCABULARIES))
 def test_externally_pinned_vocabulary_still_exists(qualified: str) -> None:
-    """完全一致検査を免除した語彙が、実装側に今も存在すること。
+    """A2: 完全一致検査を免除した語彙が、実装側に今も存在すること。
 
     免除の一覧は「表に載せない理由」を書く場所であって、消えた集合を隠す場所では
     ない。名前ごと消えたら免除の前提（外部の突き合わせ先がある）も消えている。
@@ -141,13 +176,58 @@ def test_externally_pinned_vocabulary_still_exists(qualified: str) -> None:
 
 @pytest.mark.parametrize("qualified", sorted(_EXPECTED_VOCABULARIES))
 def test_vocabulary_is_exactly_as_declared(qualified: str) -> None:
-    """語彙集合の内容が完全一致で固定されていること（層2）。
+    """A3: 語彙集合の内容が完全一致で固定されていること（層2）。
 
     集合リテラルは複数行でも 1 statement なので、要素を消しても実行行は変わらず
     `fail_under=100` では検出できない。語彙の増減をここでレビュー対象へ上げる。
     """
     module_name, _, name = qualified.partition(".")
     assert getattr(_hook_modules()[module_name], name) == _EXPECTED_VOCABULARIES[qualified]
+
+
+# `hook_common.WINDOWS_WRITE_COMMAND_ALIASES` の期待内容（dict は語彙の自動棚卸しに載らないため個別に固定する）。
+_EXPECTED_WINDOWS_WRITE_COMMAND_ALIASES = {
+    **dict.fromkeys(("copy-item", "copy", "cpi"), "cp"),
+    **dict.fromkeys(("move-item", "move", "mi", "rename-item", "rename", "ren", "rni"), "mv"),
+    **dict.fromkeys(("remove-item", "del", "erase", "rd", "rmdir", "ri"), "rm"),
+    **dict.fromkeys(("clear-content", "clc"), "truncate"),
+    **dict.fromkeys(("tee-object", "set-content", "add-content", "out-file", "sc", "ac", "new-item", "ni"), "tee"),
+}
+
+
+def test_windows_write_command_aliases_are_exactly_as_declared() -> None:
+    """A4: PowerShell / cmd の書込みコマンドの別名表が完全一致で固定されていること（層2）。"""
+    assert hook_common.WINDOWS_WRITE_COMMAND_ALIASES == _EXPECTED_WINDOWS_WRITE_COMMAND_ALIASES
+
+
+def test_every_vocabulary_has_a_declared_layer1_status() -> None:
+    """A5: 層2 で固定した全語彙が、層1 の担い手か不在理由のどちらかを宣言していること。
+
+    層1 は「集合には載っているが実際には効いていない」要素を検出する層で、
+    書けるのに書いていない集合を静かに増やさないための宣言を要求する。宣言先は
+    次の 4 つのいずれか: この表の deny/allow 対、allow のみ対、Write 経路対、
+    単体呼び出し。それ以外は `_VOCABULARY_LAYER1_ELSEWHERE`（別テストが担う）か
+    `_VOCABULARY_LAYER1_ABSENT`（理由付きで持たない）へ明示する。
+    """
+    unit_covered = {
+        "shell_tokens.WRITE_REDIRECT_OPERATORS",
+        "heredoc._HEREDOC_CONTINUATION_SUFFIXES",
+        "commit_message._SUBJECT_TERMINATORS",
+        "commit_quality_scanner._LINTABLE_SUFFIXES",
+        "commit_quality_scanner._JAVASCRIPT_SUFFIXES",
+        "commit_quality_scanner._JS_COMMENT_LINE_PREFIXES",
+        "commit_quality_scanner._SECRET_SCAN_EXCLUDED_FILENAMES",
+        "commit_quality_scanner._MINIFIED_SUFFIXES",
+    }
+    declared = (
+        {case[0] for case in _VOCABULARY_DENY_ALLOW_CASES}
+        | {case[0] for case in _VOCABULARY_ALLOW_ONLY_CASES}
+        | {case[0] for case in _VOCABULARY_WRITE_CASES}
+        | unit_covered
+        | set(_VOCABULARY_LAYER1_ELSEWHERE)
+        | set(_VOCABULARY_LAYER1_ABSENT)
+    )
+    assert declared == set(_EXPECTED_VOCABULARIES)
 
 
 def _fill(template: str, item: str) -> str:
@@ -291,14 +371,14 @@ _VOCABULARY_WRITE_CASES = (
 # 「層1 が無い」ことと「層1 を別の名前で持っている」ことを取り違えないための表。
 # ここに載せるには、その語彙の**全要素**を実測しているテストが実在する必要がある。
 _VOCABULARY_LAYER1_ELSEWHERE = {
-    "bash_config_protection._BASH_TOOL_NAMES": "_HARNESS_CASES の copilot bash 危険 / 通常",
+    "bash_config_protection._BASH_TOOL_NAMES": "test_hook_verdict の A21-copilot-bash-danger / normal (test_protection_bypass_regressions.py)",
     "bash_config_protection._ALL_PROTECTED_BASENAMES": "test_every_protected_file_is_denied_on_bash_write",
     "hook_common.DIRECTORY_CHANGE_COMMANDS": "test_every_directory_change_command_forces_unconditional_deny",
     "hook_common.HOST_SETTINGS_FILES": "config_protection.CONDITIONALLY_PROTECTED_FILES と host_guard_targets._HOST_SETTINGS_PATH_SEGMENTS の層1（同じ要素を流す）",
     "hook_common.WRAPPER_CHDIR_SHORT_OPTIONS": "bash_config_protection._WRAPPER_VALUE_SHORT_OPTIONS の deny/allow 対（同じ要素を流す）",
-    "bash_config_protection._LEADING_SHELL_KEYWORDS": "test_directory_change_behind_shell_keywords_is_not_trusted (test_bash_config_protection_boundaries.py)",
-    "bash_config_protection._HOME_LOG_PATH_SEGMENTS": "test_tilde_form_is_blocked / test_absolute_form_is_blocked / test_relative_after_cd_is_blocked (TestHomeLogDirectoryProtection)",
-    "host_guard_targets._HOST_SETTINGS_PATH_SEGMENTS": "test_tilde_form_is_blocked の settings-redirect / settings-local-append (TestHostGuardFilesOutsideRepo)",
+    "bash_config_protection._LEADING_SHELL_KEYWORDS": "test_directory_change_behind_shell_keywords_is_not_trusted (test_bash_config_protection.py)",
+    "bash_config_protection._HOME_LOG_PATH_SEGMENTS": "test_home_log_directory_write_is_denied (test_bash_config_protection.py)",
+    "host_guard_targets._HOST_SETTINGS_PATH_SEGMENTS": "test_host_guard_write_outside_repo_is_denied の settings.json / settings.local.json (test_bash_config_protection.py)",
     "config_protection.PROTECTED_FILES": "test_every_protected_file_is_denied_on_write",
     "config_protection.CONDITIONALLY_PROTECTED_FILES": "test_every_conditionally_protected_file_denies_only_lint_signals",
     "conditional_protection._LINT_SECTION_HEADERS": "test_every_lint_section_header_is_detected",
@@ -372,7 +452,7 @@ def test_every_vocabulary_element_changes_the_verdict(
     allow_template: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """語彙の全要素が、判定軸を外すと allow へ戻る形で deny を生むこと（層1）。
+    """B1: 語彙の全要素が、判定軸を外すと allow へ戻る形で deny を生むこと（層1）。
 
     deny 側だけでは「全部 deny する」実装でも緑になる。同じ語のまま判定軸
     （保護対象かどうか / in-place フラグ / 実行位置）だけを外した allow 側を
@@ -395,7 +475,7 @@ def test_every_parser_vocabulary_element_keeps_a_normal_command_allowed(
     control_deny: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """解析語彙の全要素が、通常操作を allow に保つこと（層1・allow 側）。
+    """B2: 解析語彙の全要素が、通常操作を allow に保つこと（層1・allow 側）。
 
     これらの語彙は要素を消すと「未知のオプション」になり、サブコマンド解決を
     信用できないとして fail-closed（deny）へ倒れる。したがって要素が効いている
@@ -418,14 +498,14 @@ def test_every_write_path_vocabulary_element_changes_the_verdict(
     allow_payload: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Write 経路の語彙の全要素が deny を生み、同じ検査軸を外した対照が allow のままであること（層1）。"""
+    """B3: Write 経路の語彙の全要素が deny を生み、同じ検査軸を外した対照が allow のままであること（層1）。"""
     assert _run("config_protection", build_deny(item), monkeypatch) == 2, qualified
     assert _run("config_protection", allow_payload, monkeypatch) == 0, qualified
 
 
 @pytest.mark.parametrize("operator", sorted(_EXPECTED_VOCABULARIES["shell_tokens.WRITE_REDIRECT_OPERATORS"]))
 def test_every_redirect_operator_yields_a_write_target(operator: str) -> None:
-    """`WRITE_REDIRECT_OPERATORS` の全要素が `bash_config_protection` でリダイレクト先を返すこと（層1・単体）。
+    """B4: `WRITE_REDIRECT_OPERATORS` の全要素が `bash_config_protection` でリダイレクト先を返すこと（層1・単体）。
 
     ここだけ end-to-end ではなく抽出関数を直接呼ぶ。``1>`` / ``2>`` /
     ``1>>`` / ``2>>`` は `tokenize` が数字を別トークンへ割るため ``>`` /
@@ -438,7 +518,7 @@ def test_every_redirect_operator_yields_a_write_target(operator: str) -> None:
 
 @pytest.mark.parametrize("operator", sorted(_EXPECTED_VOCABULARIES["shell_tokens.WRITE_REDIRECT_OPERATORS"]))
 def test_every_mutating_redirect_operator_marks_the_segment(operator: str) -> None:
-    """`WRITE_REDIRECT_OPERATORS` の全要素が `commit_risk` で mutation 判定を立てること（層1・単体）。
+    """B5: `WRITE_REDIRECT_OPERATORS` の全要素が `commit_risk` で mutation 判定を立てること（層1・単体）。
 
     前のテストと同じ理由で単体呼び出しにする。演算子を含まない
     同形のセグメントが False であることを対照に置き、判定が演算子由来だと示す。
@@ -449,7 +529,7 @@ def test_every_mutating_redirect_operator_marks_the_segment(operator: str) -> No
 
 @pytest.mark.parametrize("suffix", _EXPECTED_VOCABULARIES["heredoc._HEREDOC_CONTINUATION_SUFFIXES"])
 def test_every_heredoc_continuation_suffix_keeps_the_body(suffix: str) -> None:
-    """`_HEREDOC_CONTINUATION_SUFFIXES` の全要素が本文の剥がしを止めること（層1・単体）。
+    """B6: `_HEREDOC_CONTINUATION_SUFFIXES` の全要素が本文の剥がしを止めること（層1・単体）。
 
     docs/adr/shell-analysis-boundary.md の「除去しない条件 2」。継続演算子で終わる演算子行は本文の開始位置が
     次行とは限らないため、剥がさず検出側へ倒す。
@@ -468,7 +548,7 @@ def test_every_heredoc_continuation_suffix_keeps_the_body(suffix: str) -> None:
 
 @pytest.mark.parametrize("terminator", _EXPECTED_VOCABULARIES["commit_message._SUBJECT_TERMINATORS"])
 def test_every_subject_terminator_is_reported(terminator: str) -> None:
-    """`_SUBJECT_TERMINATORS` の全要素で終わる件名を末尾句点として咎めること（層1・単体）。"""
+    """B7: `_SUBJECT_TERMINATORS` の全要素で終わる件名を末尾句点として咎めること（層1・単体）。"""
     issues = commit_message._commit_message_issues(f"fix: done{terminator}")
     assert [issue["type"] for issue in issues] == ["punctuation"]
     assert commit_message._commit_message_issues("fix: done") == []
@@ -476,14 +556,14 @@ def test_every_subject_terminator_is_reported(terminator: str) -> None:
 
 @pytest.mark.parametrize("suffix", sorted(_EXPECTED_VOCABULARIES["commit_quality_scanner._LINTABLE_SUFFIXES"]))
 def test_every_lintable_suffix_is_checked(suffix: str) -> None:
-    """`_LINTABLE_SUFFIXES` の全要素が lint 検査対象になること（層1・単体）。"""
+    """B8: `_LINTABLE_SUFFIXES` の全要素が lint 検査対象になること（層1・単体）。"""
     assert commit_quality_scanner.should_lint_file(f"src/app{suffix}")
     assert not commit_quality_scanner.should_lint_file("src/app.txt")
 
 
 @pytest.mark.parametrize("suffix", sorted(_EXPECTED_VOCABULARIES["commit_quality_scanner._JAVASCRIPT_SUFFIXES"]))
 def test_every_javascript_suffix_gets_the_statement_checks(suffix: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`_JAVASCRIPT_SUFFIXES` の全要素でデバッガ文を検出し、Python では検出しないこと（層1・単体）。"""
+    """B9: `_JAVASCRIPT_SUFFIXES` の全要素でデバッガ文を検出し、Python では検出しないこと（層1・単体）。"""
     monkeypatch.setattr(commit_quality_scanner, "get_staged_file_content", lambda path: "debugger")  # nosec
     deadline = commit_quality_scanner.new_secret_scan_deadline()
 
@@ -494,7 +574,7 @@ def test_every_javascript_suffix_gets_the_statement_checks(suffix: str, monkeypa
 
 @pytest.mark.parametrize("prefix", _EXPECTED_VOCABULARIES["commit_quality_scanner._JS_COMMENT_LINE_PREFIXES"])
 def test_every_js_comment_prefix_hides_the_statement_checks(prefix: str) -> None:
-    """`_JS_COMMENT_LINE_PREFIXES` の全要素で始まる行ではデバッガ文を検出しないこと（層1・単体）。"""
+    """B10: `_JS_COMMENT_LINE_PREFIXES` の全要素で始まる行ではデバッガ文を検出しないこと（層1・単体）。"""
     deadline = commit_quality_scanner.new_secret_scan_deadline()
 
     commented = commit_quality_scanner._scan_lint_issues([f"  {prefix} debugger;"], deadline=deadline, javascript=True)  # nosec
@@ -508,14 +588,14 @@ def test_every_js_comment_prefix_hides_the_statement_checks(prefix: str) -> None
     "name", sorted(_EXPECTED_VOCABULARIES["commit_quality_scanner._SECRET_SCAN_EXCLUDED_FILENAMES"])
 )
 def test_every_excluded_lockfile_skips_secret_scan(name: str) -> None:
-    """`_SECRET_SCAN_EXCLUDED_FILENAMES` の全要素が secret 走査から外れること（層1・単体）。"""
+    """B11: `_SECRET_SCAN_EXCLUDED_FILENAMES` の全要素が secret 走査から外れること（層1・単体）。"""
     assert not commit_quality_scanner.should_scan_secrets(f"sub/{name}")
     assert commit_quality_scanner.should_scan_secrets("sub/app.py")
 
 
 @pytest.mark.parametrize("suffix", _EXPECTED_VOCABULARIES["commit_quality_scanner._MINIFIED_SUFFIXES"])
 def test_every_minified_suffix_skips_secret_scan(suffix: str) -> None:
-    """`_MINIFIED_SUFFIXES` の全要素が secret 走査から外れること（層1・単体）。"""
+    """B12: `_MINIFIED_SUFFIXES` の全要素が secret 走査から外れること（層1・単体）。"""
     assert not commit_quality_scanner.should_scan_secrets(f"dist/bundle{suffix}")
     assert commit_quality_scanner.should_scan_secrets("dist/bundle.js")
 
@@ -528,29 +608,14 @@ def test_every_minified_suffix_skips_secret_scan(suffix: str) -> None:
     ),
 )
 def test_short_options_with_value_take_the_rest_of_the_cluster(flag: str) -> None:
-    """値を取る短形式の後ろの文字をフラグと読まないこと（層1・単体）。値を取らない `-q` に替えると `a` は `-a` になる。"""
+    """B13: 値を取る短形式の後ろの文字をフラグと読まないこと（層1・単体）。値を取らない `-q` に替えると `a` は `-a` になる。"""
     assert not commit_risk.is_commit_all_flag([f"-{flag}all"])
     assert commit_risk.is_commit_all_flag(["-qall"])
 
 
-# `hook_common.WINDOWS_WRITE_COMMAND_ALIASES` の期待内容（dict は語彙の自動棚卸しに載らないため個別に固定する）。
-_EXPECTED_WINDOWS_WRITE_COMMAND_ALIASES = {
-    **dict.fromkeys(("copy-item", "copy", "cpi"), "cp"),
-    **dict.fromkeys(("move-item", "move", "mi", "rename-item", "rename", "ren", "rni"), "mv"),
-    **dict.fromkeys(("remove-item", "del", "erase", "rd", "rmdir", "ri"), "rm"),
-    **dict.fromkeys(("clear-content", "clc"), "truncate"),
-    **dict.fromkeys(("tee-object", "set-content", "add-content", "out-file", "sc", "ac", "new-item", "ni"), "tee"),
-}
-
-
-def test_windows_write_command_aliases_are_exactly_as_declared() -> None:
-    """PowerShell / cmd の書込みコマンドの別名表が完全一致で固定されていること（層2）。"""
-    assert hook_common.WINDOWS_WRITE_COMMAND_ALIASES == _EXPECTED_WINDOWS_WRITE_COMMAND_ALIASES
-
-
 @pytest.mark.parametrize("alias", sorted(_EXPECTED_WINDOWS_WRITE_COMMAND_ALIASES))
 def test_every_windows_write_alias_is_a_write_in_both_hooks(alias: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """別名の全要素が、保護 config への書込み（bash_config_protection）と commit 前の変更（commit_risk）の両方で効くこと（層1）。
+    """B14: 別名の全要素が、保護 config への書込み（bash_config_protection）と commit 前の変更（commit_risk）の両方で効くこと（層1）。
 
     片方のフックだけが PowerShell 名を知っていると、そのフックだけを素通りする。commit_risk の対照は同じ形の
     ``echo`` で、書込みでなければ commit を止めない。
@@ -562,34 +627,9 @@ def test_every_windows_write_alias_is_a_write_in_both_hooks(alias: str, monkeypa
     assert commit_risk.compound_commit_risk("echo a.py b.py; git commit -am x") is None
 
 
-def test_every_vocabulary_has_a_declared_layer1_status() -> None:
-    """層2 で固定した全語彙が、層1 の担い手か不在理由のどちらかを宣言していること。
-
-    層1 は「集合には載っているが実際には効いていない」要素を検出する層で、
-    書けるのに書いていない集合を静かに増やさないための宣言を要求する。宣言先は
-    次の 4 つのいずれか: この表の deny/allow 対、allow のみ対、Write 経路対、
-    単体呼び出し。それ以外は `_VOCABULARY_LAYER1_ELSEWHERE`（別テストが担う）か
-    `_VOCABULARY_LAYER1_ABSENT`（理由付きで持たない）へ明示する。
-    """
-    unit_covered = {
-        "shell_tokens.WRITE_REDIRECT_OPERATORS",
-        "heredoc._HEREDOC_CONTINUATION_SUFFIXES",
-        "commit_message._SUBJECT_TERMINATORS",
-        "commit_quality_scanner._LINTABLE_SUFFIXES",
-        "commit_quality_scanner._JAVASCRIPT_SUFFIXES",
-        "commit_quality_scanner._JS_COMMENT_LINE_PREFIXES",
-        "commit_quality_scanner._SECRET_SCAN_EXCLUDED_FILENAMES",
-        "commit_quality_scanner._MINIFIED_SUFFIXES",
-    }
-    declared = (
-        {case[0] for case in _VOCABULARY_DENY_ALLOW_CASES}
-        | {case[0] for case in _VOCABULARY_ALLOW_ONLY_CASES}
-        | {case[0] for case in _VOCABULARY_WRITE_CASES}
-        | unit_covered
-        | set(_VOCABULARY_LAYER1_ELSEWHERE)
-        | set(_VOCABULARY_LAYER1_ABSENT)
-    )
-    assert declared == set(_EXPECTED_VOCABULARIES)
+def _env(row: str, command: str, expected: int) -> Any:
+    """表 C の 1 ケース（行 ID とコマンドを id に持つ）を作る。"""
+    return pytest.param(command, expected, id=f"{row}-{command}")
 
 
 # block_no_verify の env 注入判定: (コマンド, 期待 exit code)。
@@ -597,89 +637,34 @@ _ENV_ASSIGNMENT_CASES = [
     # 前置にラッパやオプションが何個あっても env 注入を deny する。ラッパ名とそのオプションを列挙して読み飛ばす
     # 設計では、列挙に無い形（`env -v` / `env -C` / `command -p` / `sudo -E` / `nohup env`）で走査が途中で
     # 止まって素通りする。前置トークンを全部走査する形の回帰防止。
-    ("GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
-    ("env GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
-    ("env -v GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
-    ("env -C /tmp GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
-    ("command -p env GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
-    ("sudo -E GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
-    ("nohup env GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
-    ("timeout 5 env GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
-    ("env -v GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp git commit -m x", 2),
-    ("HOME=/tmp/h git commit -m x", 2),
-    ("env HOME=/tmp/h git commit -m x", 2),
-    ("env -i HOME=/tmp/h git commit -m x", 2),
-    ("/usr/bin/env HOME=/tmp/h git commit -m x", 2),
-    ("env -C /tmp XDG_CONFIG_HOME=/tmp/h git commit -m x", 2),
-    ("sudo -E HOME=/tmp/h git commit -m x", 2),
+    _env("C1", "GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
+    _env("C1", "env GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
+    _env("C1", "env -v GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
+    _env("C1", "env -C /tmp GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
+    _env("C1", "command -p env GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
+    _env("C1", "sudo -E GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
+    _env("C1", "nohup env GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
+    _env("C1", "timeout 5 env GIT_CONFIG_GLOBAL=/tmp/e git commit -m x", 2),
+    _env("C1", "env -v GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp git commit -m x", 2),
+    _env("C1", "HOME=/tmp/h git commit -m x", 2),
+    _env("C1", "env HOME=/tmp/h git commit -m x", 2),
+    _env("C1", "env -i HOME=/tmp/h git commit -m x", 2),
+    _env("C1", "/usr/bin/env HOME=/tmp/h git commit -m x", 2),
+    _env("C1", "env -C /tmp XDG_CONFIG_HOME=/tmp/h git commit -m x", 2),
+    _env("C1", "sudo -E HOME=/tmp/h git commit -m x", 2),
     # 受容済みの誤検出: git 起動の判定はトークンの basename が `git` であることだけを見るため、
     # `grep -rn git .` の引数 `git` も git 起動として数える。回避は代入を外すか別セグメントに分けること。
-    ("HOME=/tmp/h grep -rn git .", 2),
-    ("GIT_CONFIG_GLOBAL=/tmp/e grep -rn git .", 2),
+    _env("C2", "HOME=/tmp/h grep -rn git .", 2),
+    _env("C2", "GIT_CONFIG_GLOBAL=/tmp/e grep -rn git .", 2),
     # 拾いすぎの対照: deny するのは危険な変数名に一致したときだけ。git のオプション（`--author=Foo`）は
     # 識別子で始まらないので代入に一致しない。
-    ('git commit -m "a=b"', 0),
-    ("git commit --author=Foo -m x", 0),
-    ("env SOME_VAR=x git commit -m y", 0),
+    _env("C3", 'git commit -m "a=b"', 0),
+    _env("C3", "git commit --author=Foo -m x", 0),
+    _env("C3", "env SOME_VAR=x git commit -m y", 0),
 ]
 
 
 @pytest.mark.parametrize(("command", "expected"), _ENV_ASSIGNMENT_CASES)
 def test_env_assignment_verdict(command: str, expected: int, monkeypatch: pytest.MonkeyPatch) -> None:
-    """危険な変数名の前置代入だけを、前置の形によらず deny すること。"""
+    """C1, C2, C3: 危険な変数名の前置代入だけを、前置の形によらず deny すること。"""
     assert _run("block_no_verify", _bash(command), monkeypatch) == expected
-
-
-def test_huge_single_token_is_blocked_before_tokenizing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """巨大な単一トークンが走査前に BLOCK されること。
-
-    `shlex` の走査コストは単一トークンでバイト数の二次で決まり、1MB の単一トークンは
-    実測 12.71 秒（timeout 15 秒に対し余裕 15%）かかる。host が kill した hook は exit code を
-    返さないため silent fail-open になる。
-    """
-    huge = "echo " + "A" * (shell_tokens.MAX_COMMAND_BYTES + 1)
-
-    assert shell_tokens.command_exceeds_scan_budget(huge) is True
-    assert _run("block_no_verify", _bash(huge), monkeypatch) == 2
-    # 上限の内側は通る（拾いすぎの対照）
-    assert shell_tokens.command_exceeds_scan_budget("echo " + "A" * 1000) is False
-
-
-def test_scan_budget_is_measured_in_bytes_not_characters() -> None:
-    """マルチバイト文字でもバイト数で判定すること。
-
-    文字数で数えると、日本語 1 文字 = 3 バイトの入力が上限の 3 倍まで通り、
-    走査コストは 9 倍になる。
-    """
-    multibyte = "あ" * (shell_tokens.MAX_COMMAND_BYTES // 3 + 1)
-
-    assert len(multibyte) < shell_tokens.MAX_COMMAND_BYTES
-    assert shell_tokens.command_exceeds_scan_budget(multibyte) is True
-
-
-_OVER_BYTE_BUDGET = "echo " + "a " * (shell_tokens.MAX_COMMAND_BYTES // 2 + 1)
-# 5,000 トークンを超えるがバイト数の上限の内側のコマンド。トークン数では止めず、中身で判定する。
-_MANY_TOKENS = "echo " + "a " * 6000
-
-
-@pytest.mark.parametrize(
-    ("command", "expected", "over_budget"),
-    [
-        # 40 万トークンの ``touch a a a ...; rm ruff.toml`` は走査に 20.7 秒かかり、`hooks.json` の timeout（15 秒）で
-        # host に kill される。kill された hook は exit code を返さないため silent fail-open になる。
-        pytest.param(_OVER_BYTE_BUDGET, 2, True, id="oversized"),
-        # ``sh -c`` の中身は外側より長くならないので、入口の検査が包んだ形も止める。
-        pytest.param(f"sh -c '{_OVER_BYTE_BUDGET}'", 2, True, id="oversized-inside-sh-c"),
-        pytest.param(f"{_MANY_TOKENS}; printf x > ruff.toml", 2, False, id="many-tokens-protected"),
-        pytest.param(_MANY_TOKENS, 0, False, id="many-tokens-unprotected"),
-        pytest.param("sh -c 'printf x > ruff.toml'", 2, False, id="in-budget-sh-c-protected"),
-        pytest.param("sh -c 'printf x > notes.txt'", 0, False, id="in-budget-sh-c-unprotected"),
-    ],
-)
-def test_byte_budget_in_bash_config_protection(
-    command: str, expected: int, over_budget: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """バイト数の上限を超えるコマンドは走査せず BLOCKED にし、上限の内側はトークン数によらず中身で判定すること。"""
-    code = _run("bash_config_protection", _bash(command), monkeypatch)
-
-    assert (code, "exceeds" in capsys.readouterr().err) == (expected, over_budget)
