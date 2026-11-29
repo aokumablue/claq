@@ -36,17 +36,17 @@ completed: false
 ## 再開コンテキスト
 <次セッションで必要な最小限コンテキスト。500文字以内。>
 
-## 反復履歴
-- iter{n} | blockers={[{blockerシグネチャ, ...}] or -} | tests={PASS({件数})|FAIL:{テスト失敗シグネチャ, ...}} | lint={PASS|FAIL} | scope={OK|VIOLATION|-} | result={converged|not-converged|circuit-break|stopped} | rootcause={1行 or -}
-
 ## ベースライン
 - red_baseline={テスト失敗シグネチャ, ...|-}
+
+## 反復履歴
+- iter{n} | blockers={[{blockerシグネチャ, ...}] or -} | tests={PASS({件数})|FAIL:{テスト失敗シグネチャ, ...}} | lint={PASS|FAIL|未検出} | scope={OK|VIOLATION|-} | result={converged|not-converged|circuit-break|stopped} | rootcause={1行 or -}
 ```
 
 ## 反復履歴の記録ルール
 
 - `## 反復履歴` は任意のセクションで、反復ループを実行するときだけ記録する
-- 追記専用。1 反復につき 1 行を末尾に足し、既存の行は編集・削除しない
+- 追記専用。1 反復につき 1 行を `## 反復履歴` の末尾（= ファイルの末尾。テンプレートで最終節に置くのは、末尾追記の行が他の節の下へ落ちないため）に足し、既存の行は編集・削除しない
 - `tests` はその反復の収束判定時点の最終状態だけを記録する（反復中に自分で直した一時的な失敗は含めない）
   - `PASS` には必ず件数を付ける（`PASS(1903)`）。裸の `PASS` では「実行して緑だった」のか「緑だと申告された」のかを後から区別できない
   - 件数はテストランナーが報告した成功テスト数（pytest の `1903 passed` の 1903）。収集数や実行数を使うと、skip / xfail で減った分が増えたように見えて退行を検知できない

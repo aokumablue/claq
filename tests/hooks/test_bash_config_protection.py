@@ -271,7 +271,7 @@ def test_malformed_fallback_covers_destructive_verbs(raw_input: str, denied: boo
     assert bash_config_protection._raw_text_write_risk(raw_input) is denied
 
 
-_BLOCKED_PYPROJECT = "BLOCKED: Modifying pyproject.toml is not allowed."
+_BLOCKED_PYPROJECT = "BLOCKED: Writing to pyproject.toml via Bash is not allowed"
 
 
 @pytest.mark.parametrize(

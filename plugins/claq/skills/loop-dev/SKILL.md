@@ -56,6 +56,7 @@ user-invocable: false
 - `Cargo.toml` → `cargo test`
 - 複数当たれば対象ファイルの拡張子で選ぶ
 - CLAUDE.md・AGENTS.md・CI 設定に指定があれば、それを優先する
+- 依頼文で利用者がテストコマンドを指定していれば、それを最優先する（マニフェストの無いリポジトリでも、利用者の指定は推測ではない）
 - linter も同じく、CLAUDE.md と設定ファイルから決める
 
 どれにも当たらないとき:
@@ -63,6 +64,8 @@ user-invocable: false
 - 推測でコマンドを組まない
 - baseline と、収束判定のテストの条件を省く
 - 出力の Assumptions に `テストコマンド未検出` と書く
+
+linter がどれにも当たらないときは、収束判定の lint green の条件を省き、出力の `Lint:` を `未検出` にする（実行していない lint を PASS と書くと、呼び出し元が lint 済みと読む）。
 
 ## 手順
 
@@ -216,7 +219,7 @@ Iterations:  {1|2} / 2
 Converged:   YES / NO (stopped)
 Circuit-Break: {YES|NO}
 Tests:       PASS / FAIL
-Lint:        PASS / FAIL
+Lint:        PASS / FAIL / 未検出
 Blockers:    {n} remaining
 Commits:     {hashes or "none (理由)"}
 Checkpoint:  {path} (completed: {true|false})

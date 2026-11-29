@@ -75,6 +75,7 @@ grader / comparator / bench-analyzer の返値が検証を通らなければ保�
    - `claq:comparator` へ渡すときは、比べる 2 構成の出力を `<workspace>/compare-<ID>/candidate-a/` と `candidate-b/` へコピーし、A/B の割り当てをランダムにする
      - 依頼文に `output_a_path`・`output_b_path`（コピー先）・`eval_prompt` と、あれば `expectations` を載せる
      - 対応表は comparator へ渡さず、返値を受け取った後に `<workspace>/compare-<ID>/mapping.json`（`{"A": "<構成名>", "B": "<構成名>"}`）へ保存する（`/skill-gen` の完了ゲートが A/B と構成の対応を引く）
+     - 同じ比較をやり直すときは、新しい ID の `compare-<ID>` へ候補をコピーし直す（前回の `mapping.json` / `comparison.json` が同じディレクトリにあると、comparator の走査に見えて盲検が崩れる）
      - `with_skill` / `without_skill` / `old_skill` のパスをそのまま渡さない（パス文字列から出自が分かって盲検が成立せず、`../../../agents/comparator.md` はこの形を FAIL として拒否する）
      - comparator の判定は助言として扱う。機械判定できる期待値は deterministic なアサーションで先に確定させる
      - skill の採用を勝敗だけで決めない（勝たせる指示を埋め込んだ候補には判定ごと曲げられうる）
@@ -83,6 +84,7 @@ grader / comparator / bench-analyzer の返値が検証を通らなければ保�
 3. 分析を入れる
    - `claq:bench-analyzer` を起動し、依頼文に `mode: benchmark_analysis` を書く（入力は `benchmark_data_path` と `skill_path`。手順は `../../../agents/bench-analyzer.md` の `## モード: benchmark_analysis — ベンチマーク結果の分析`）
    - 返値の文字列配列で `benchmark.json` の `notes` を置き換える
+   - 再採点などで `benchmark.json` を作り直したら、bench-analyzer も起動し直す（前の `notes` は古い集計を指したまま残る）
 
 ## 5. 分析結果をもとに改善する
 

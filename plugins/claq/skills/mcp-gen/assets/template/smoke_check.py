@@ -177,7 +177,8 @@ def _assert_server_has_mcp(stderr_tail: str) -> None:
     if "ModuleNotFoundError" in stderr_tail and "mcp" in stderr_tail:
         raise AssertionError(
             f"サーバを起動した interpreter に mcp が入っていません: {sys.executable}\n"
-            f"venv の python で実行してください（例: .venv/bin/python3 smoke_check.py）。\n"
+            f"この interpreter に依存を入れるか（README の `uv pip install -e .`）、"
+            f"依存を入れた venv の python で実行してください（例: .venv/bin/python3 smoke_check.py）。\n"
             f"stderr:\n{stderr_tail}"
         )
 
