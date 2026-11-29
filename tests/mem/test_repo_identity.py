@@ -1,3 +1,89 @@
+# デシジョンテーブル
+#
+# A. 関数: claq.mem.repo_identity._run_git
+# | ID | git の結果                     | 期待値                    | 備考                                         |
+# |----|--------------------------------|---------------------------|----------------------------------------------|
+# | A1 | git 不在（FileNotFoundError）  | None                      | リポジトリ外と同じく絶対パスで識別する       |
+# | A2 | 非 0 終了（リポジトリ外）      | None                      |                                              |
+# | A3 | 0 終了・空白だけの出力         | None                      |                                              |
+# | A4 | 0 終了・出力あり               | strip した標準出力        |                                              |
+# | A5 | タイムアウト                   | TimeoutExpired を伝える   | 識別が揺れて別の行が作られないよう続行しない |
+#
+# B. 関数: claq.mem.repo_identity.normalize_remote_url
+# | ID  | 表記                                   | 期待値                                                  | 備考                              |
+# |-----|----------------------------------------|---------------------------------------------------------|-----------------------------------|
+# | B1  | None・空・空白だけ                     | None                                                    |                                   |
+# | B2  | file://（scheme の大小文字は問わない） | 末尾 .git・スラッシュを落とした絶対パス                 |                                   |
+# | B3  | file:/// で実体が空                    | None                                                    |                                   |
+# | B4  | ssh / https / git scheme               | host 小文字化・userinfo・ポート・.git・末尾 / を落とす。パスの大小文字は保持 |              |
+# | B5  | scheme でパスが空                      | host だけ                                               |                                   |
+# | B6  | scheme で host もパスも空              | None                                                    |                                   |
+# | B7  | scp 形式（最初の : が / より前）       | host/path（: 以降はパスなのでポートとみなさない）       |                                   |
+# | B8  | ローカルパス（/ が : より前・相対）    | 末尾 .git・スラッシュを落とし先頭 / は残す              |                                   |
+# | B9  | ローカルパスで実体が空（/ や /.git）   | None                                                    |                                   |
+# | B10 | 前後に空白                             | 空白を無視して正規化                                    |                                   |
+#
+# C. 関数: claq.mem.repo_identity._strip_credentials
+# | ID | 表記                           | 期待値                                  | 備考                                         |
+# |----|--------------------------------|-----------------------------------------|----------------------------------------------|
+# | C1 | scheme + userinfo              | userinfo を落とし scheme・パスは保持    | DB に token を残さない                       |
+# | C2 | scheme・userinfo なし          | そのまま                                |                                              |
+# | C3 | scp 形式（user 付き・なし）    | host:owner/repo                         |                                              |
+# | C4 | ローカルパス・file://          | そのまま                                |                                              |
+# | C5 | query / fragment を含む        | 先に現れた ? / # から後ろを捨てる       | ?access_token= は userinfo 除去だけでは残る  |
+#
+# D. 関数: claq.mem.repo_identity.slugify
+# | ID | 名前                                 | 期待値                                      | 備考 |
+# |----|--------------------------------------|---------------------------------------------|------|
+# | D1 | 英数字に大文字・_・記号が混じる      | 小文字 kebab-case                           |      |
+# | D2 | 前後がハイフン                       | 前後のハイフンを落とす                      |      |
+# | D3 | 英数字を含まない・空                 | FALLBACK_SLUG                               |      |
+# | D4 | MAX_SLUG_LENGTH 超                   | 切り詰め、切り口のハイフンも落とす          |      |
+#
+# E. 関数: claq.mem.repo_identity.base_slug
+# | ID | identity_key                 | 期待値          | 備考                                   |
+# |----|------------------------------|-----------------|----------------------------------------|
+# | E1 | 正規化 remote                | 最終セグメント  |                                        |
+# | E2 | POSIX パス                   | ディレクトリ名  |                                        |
+# | E3 | / （最終セグメントが空）     | FALLBACK_SLUG   |                                        |
+# | E4 | Windows パス（\ 区切り）    | ディレクトリ名  | 利用者名を含むパス全体をスラッグにしない |
+#
+# F. 関数: claq.mem.repo_identity.find_repo_root
+# | ID | 起点                     | 期待値                      | 備考                          |
+# |----|--------------------------|-----------------------------|-------------------------------|
+# | F1 | リポジトリのサブディレクトリ | 本体のルート            | --git-common-dir の親         |
+# | F2 | git worktree             | 本体のルート                |                               |
+# | F3 | None（プロセスの cwd）   | cwd が属する本体のルート    |                               |
+# | F4 | bare リポジトリ          | git dir 自身                | basename が .git でない       |
+# | F5 | リポジトリ外             | 起点自身の絶対パス          | _run_git が None              |
+#
+# G. 関数: claq.mem.repo_identity.find_work_tree_root
+# | ID | 起点                     | 期待値                    | 備考 |
+# |----|--------------------------|---------------------------|------|
+# | G1 | サブディレクトリ         | 作業ツリーのルート        |      |
+# | G2 | git worktree             | worktree 自身             |      |
+# | G3 | None（プロセスの cwd）   | cwd の作業ツリーのルート  |      |
+# | G4 | リポジトリ外             | 起点自身の絶対パス        |      |
+#
+# H. 関数: claq.mem.repo_identity.detect_repo_identity（read_remote_url を含む）
+# | ID | origin                       | 期待値                                                 | 備考                         |
+# |----|------------------------------|--------------------------------------------------------|------------------------------|
+# | H1 | scp 形式（git@）             | identity_key=正規化 remote、remote_url は userinfo 除去 |                              |
+# | H2 | https + token                | 同上（token を残さない）                               |                              |
+# | H3 | 無い                         | identity_key=repo root、remote_url=None                |                              |
+# | H4 | 正規化して空になる           | 同上                                                   | 使えない remote を残さない   |
+# | H5 | リポジトリ外                 | identity_key=root_path=cwd                             |                              |
+#
+# I. 関数: claq.mem.repo_identity.resolve_repo（allocate_repo_slug を含む）
+# | ID | 既存 repos 行                                    | 期待値                                         | 備考                                     |
+# |----|--------------------------------------------------|------------------------------------------------|------------------------------------------|
+# | I1 | 無い                                             | 素のスラッグで登録                             |                                          |
+# | I2 | 同じ identity_key（本体・worktree から）         | 同じ id・first_seen_at を返す                  |                                          |
+# | I3 | 別 identity_key が同じスラッグを占有             | -2, -3 を付す                                  |                                          |
+# | I4 | identity_key 不一致・root_path 一致              | 載せ替えて id を引き継ぎ、repo 知識が引ける     | remote の追加・変更・削除                |
+# | I5 | identity_key・root_path とも不一致               | 別行のまま                                     | 無関係なリポジトリを巻き込まない         |
+# | I6 | identity_key 一致の行と root_path 一致の行が両方 | identity_key 一致の id                         | UNIQUE(identity_key) 違反を到達不能にする |
+
 """claq.mem.repo_identity — 正体キー解決・スラッグ採番のテスト。"""
 
 from __future__ import annotations
@@ -49,8 +135,73 @@ def _make_repo(root: Path, remote: str | None = None) -> Path:
     return root
 
 
+def _completed(stdout: str) -> Callable[..., subprocess.CompletedProcess[str]]:
+    """終了コード 0 と *stdout* を返す run_text の代役を作る。"""
+    return lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+
+class TestRunGit:
+    """git 実行ヘルパー。"""
+
+    @pytest.mark.parametrize(
+        ("run_text", "expected"),
+        [
+            (_raising(FileNotFoundError("git")), None),
+            (None, None),
+            (_completed("  \n"), None),
+            (_completed("  /repo/.git \n"), "/repo/.git"),
+        ],
+        ids=["A1-git-missing", "A2-nonzero-exit-outside-repo", "A3-empty-stdout", "A4-stdout-stripped"],
+    )
+    def test_returns_stripped_stdout_or_none(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        run_text: Callable[..., object] | None,
+        expected: str | None,
+    ) -> None:
+        """A1, A2, A3, A4: git 不在・非 0 終了（リポジトリ外）・空出力は None、成功時は strip した標準出力を返す。"""
+        if run_text is not None:
+            monkeypatch.setattr(repo_identity, "run_text", run_text)
+        assert repo_identity._run_git(str(tmp_path), "rev-parse", "--git-common-dir") == expected
+
+    def test_timeout_is_propagated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A5: git がタイムアウトしたら、絶対パスで続けずにそのまま伝える（同じリポジトリの識別が揺れないように）。"""
+        timeout = subprocess.TimeoutExpired("git", repo_identity.GIT_TIMEOUT_SECONDS)
+        monkeypatch.setattr(repo_identity, "run_text", _raising(timeout))
+        with pytest.raises(subprocess.TimeoutExpired):
+            find_repo_root(tmp_path)
+
+
 class TestNormalizeRemoteUrl:
     """remote URL 正規化の表駆動テスト。"""
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            None,
+            "",
+            "   ",
+            "\n",
+            "https://",
+            "/",
+            "/.git",
+            "file:///",
+        ],
+        ids=[
+            "B1-none",
+            "B1-empty",
+            "B1-spaces",
+            "B1-newline",
+            "B6-scheme-only",
+            "B9-slash",
+            "B9-dot-git",
+            "B3-file-root",
+        ],
+    )
+    def test_returns_none_for_unusable(self, raw: str | None) -> None:
+        """B1, B3, B6, B9: 空・実体の無い remote は None になる。"""
+        assert normalize_remote_url(raw) is None
 
     @pytest.mark.parametrize(
         ("raw", "expected"),
@@ -94,27 +245,39 @@ class TestNormalizeRemoteUrl:
             # 前後空白は無視する
             ("  git@github.com:aokumablue/claq-dev.git\n", "github.com/aokumablue/claq-dev"),
         ],
-    )
-    def test_normalizes(self, raw: str, expected: str) -> None:
-        """表の各表記が期待どおりの正体キーへ畳まれる（ssh / https / 素の https も同一キー）。"""
-        assert normalize_remote_url(raw) == expected
-
-    @pytest.mark.parametrize(
-        "raw",
-        [
-            None,
-            "",
-            "   ",
-            "\n",
-            "https://",
-            "/",
-            "/.git",
-            "file:///",
+        ids=[
+            "B7-scp",
+            "B7-scp-no-suffix",
+            "B7-scp-no-user",
+            "B7-scp-no-slash",
+            "B7-scp-host-case",
+            "B7-scp-slashes",
+            "B4-ssh",
+            "B4-ssh-port",
+            "B4-ssh-port-host-case",
+            "B4-https",
+            "B4-https-no-suffix",
+            "B4-https-trailing-slash",
+            "B4-https-upper-suffix",
+            "B4-https-scheme-case",
+            "B4-https-credential",
+            "B4-https-user-port",
+            "B4-git-protocol",
+            "B4-path-case-kept",
+            "B5-host-only",
+            "B8-local-suffix",
+            "B8-local-trailing-slash",
+            "B8-local-plain",
+            "B2-file",
+            "B2-file-scheme-case",
+            "B8-relative",
+            "B8-colon-after-slash",
+            "B10-surrounding-space",
         ],
     )
-    def test_returns_none_for_unusable(self, raw: str | None) -> None:
-        """空・実体の無い remote は None になる。"""
-        assert normalize_remote_url(raw) is None
+    def test_normalizes(self, raw: str, expected: str) -> None:
+        """B2, B4, B5, B7, B8, B10: 表の各表記が期待どおりの正体キーへ畳まれる（ssh / https / 素の https も同一キー）。"""
+        assert normalize_remote_url(raw) == expected
 
 
 class TestStripCredentials:
@@ -149,9 +312,26 @@ class TestStripCredentials:
             ("git@github.com:o/r.git?token=SECRET", "github.com:o/r.git"),
             ("/srv/git/repo.git?token=SECRET", "/srv/git/repo.git"),
         ],
+        ids=[
+            "C1-https-credential",
+            "C1-https-pat",
+            "C2-https-plain",
+            "C1-ssh-user",
+            "C1-ssh-user-port",
+            "C3-scp-user",
+            "C3-scp-plain",
+            "C4-local",
+            "C4-file",
+            "C5-query",
+            "C5-userinfo-and-query",
+            "C5-fragment",
+            "C5-fragment-before-query",
+            "C5-scp-query",
+            "C5-local-query",
+        ],
     )
     def test_strips_credentials(self, raw: str, expected: str) -> None:
-        """userinfo・query・fragment を除いた URL だけが DB へ残ること。"""
+        """C1, C2, C3, C4, C5: userinfo・query・fragment を除いた URL だけが DB へ残ること。"""
         assert repo_identity._strip_credentials(raw) == expected
 
 
@@ -172,9 +352,20 @@ class TestSlugify:
             ("a" * 200, "a" * MAX_SLUG_LENGTH),
             ("a" * (MAX_SLUG_LENGTH - 1) + "-tail", "a" * (MAX_SLUG_LENGTH - 1)),
         ],
+        ids=[
+            "D1-kebab",
+            "D1-upper-underscore",
+            "D1-symbols",
+            "D2-edge-hyphens",
+            "D3-non-ascii",
+            "D3-empty",
+            "D3-symbols-only",
+            "D4-truncate",
+            "D4-truncate-trailing-hyphen",
+        ],
     )
     def test_slugify(self, name: str, expected: str) -> None:
-        """英数字とハイフンだけの MAX_SLUG_LENGTH 以内の kebab-case になる。"""
+        """D1, D2, D3, D4: 英数字とハイフンだけの MAX_SLUG_LENGTH 以内の kebab-case になる。"""
         assert slugify(name) == expected
 
     @pytest.mark.parametrize(
@@ -185,35 +376,14 @@ class TestSlugify:
             (RepoIdentity("/", "/", None), FALLBACK_SLUG),
             (RepoIdentity("C:\\Users\\x\\dev\\claq-dev", "C:\\Users\\x\\dev\\claq-dev", None), "claq-dev"),
         ],
-        ids=["remote", "path", "root-path", "windows-path"],
+        ids=["E1-remote", "E2-path", "E3-root-path", "E4-windows-path"],
     )
     def test_base_slug_uses_last_segment(self, identity: RepoIdentity, expected: str) -> None:
-        """base_slug は identity_key の最終セグメントを使い、空なら FALLBACK_SLUG になる。
+        """E1, E2, E3, E4: base_slug は identity_key の最終セグメントを使い、空なら FALLBACK_SLUG になる。
 
         Windows の repo root（`\\` 区切り）もディレクトリ名だけを使い、利用者名を含むパス全体をスラッグにしない。
         """
         assert base_slug(identity) == expected
-
-
-class TestRunGit:
-    """git 実行ヘルパーの異常系。"""
-
-    @pytest.mark.parametrize(
-        "run_text",
-        [
-            _raising(FileNotFoundError("git")),
-            lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 0, stdout="  \n", stderr=""),
-            None,
-        ],
-        ids=["git-missing", "empty-stdout", "nonzero-exit-outside-repo"],
-    )
-    def test_returns_none(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_text: Callable[..., object] | None
-    ) -> None:
-        """git 不在は、非 0 終了（リポジトリ外）・空出力と同じく None を返す。"""
-        if run_text is not None:
-            monkeypatch.setattr(repo_identity, "run_text", run_text)
-        assert repo_identity._run_git(str(tmp_path), "rev-parse", "--git-common-dir") is None
 
 
 class TestFindRepoRoot:
@@ -222,7 +392,7 @@ class TestFindRepoRoot:
     def test_subdirectory_worktree_and_default_cwd_resolve_to_main_root(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """サブディレクトリ・git worktree・cwd 省略（プロセスの作業ディレクトリ）のいずれも本体のルートになる。"""
+        """F1, F2, F3: サブディレクトリ・git worktree・cwd 省略（プロセスの作業ディレクトリ）のいずれも本体のルートになる。"""
         root = _make_repo(tmp_path / "main")
         nested = root / "a" / "b"
         nested.mkdir(parents=True)
@@ -233,7 +403,7 @@ class TestFindRepoRoot:
         assert [find_repo_root(nested), find_repo_root(worktree), find_repo_root(None)] == [expected] * 3
 
     def test_bare_repo_and_non_repo_resolve_to_themselves(self, tmp_path: Path) -> None:
-        """bare リポジトリは git dir 自身を、git リポジトリでなければ cwd 自身の絶対パスを返す。"""
+        """F4, F5: bare リポジトリは git dir 自身を、git リポジトリでなければ cwd 自身の絶対パスを返す。"""
         bare = tmp_path / "bare.git"
         bare.mkdir()
         _git("init", "--bare", cwd=bare)
@@ -242,14 +412,6 @@ class TestFindRepoRoot:
         assert find_repo_root(bare) == os.path.realpath(bare)
         assert find_repo_root(plain) == os.path.realpath(plain)
 
-    def test_timeout_is_propagated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """git がタイムアウトしたら、絶対パスで続けずにそのまま伝える（同じリポジトリの識別が揺れないように）。"""
-        git_dir = _make_repo(tmp_path / "main") / ".git"
-        timeout = subprocess.TimeoutExpired("git", repo_identity.GIT_TIMEOUT_SECONDS)
-        monkeypatch.setattr(repo_identity, "run_text", _raising(timeout))
-        with pytest.raises(subprocess.TimeoutExpired):
-            find_repo_root(git_dir)
-
 
 class TestFindWorkTreeRoot:
     """find_work_tree_root: worktree は本体ではなく自身へ、リポジトリ外は cwd 自身へ解決する。"""
@@ -257,7 +419,7 @@ class TestFindWorkTreeRoot:
     def test_subdirectory_worktree_default_cwd_and_plain_directory(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """サブディレクトリは作業ツリーのルート、worktree は自身、cwd 省略はプロセスの作業ディレクトリ、git 外は自身になること。"""
+        """G1, G2, G3, G4: サブディレクトリは作業ツリーのルート、worktree は自身、cwd 省略はプロセスの作業ディレクトリ、git 外は自身になること。"""
         root = _make_repo(tmp_path / "main")
         nested = root / "pkg"
         nested.mkdir()
@@ -284,12 +446,12 @@ class TestDetectRepoIdentity:
             (f"https://user:{_GITHUB_PAT}@github.com/o/r.git", "github.com/o/r", "https://github.com/o/r.git"),
             (None, None, None),
         ],
-        ids=["scp-userinfo", "https-credential", "no-origin"],
+        ids=["H1-scp-userinfo", "H2-https-credential", "H3-no-origin"],
     )
     def test_identity_from_remote(
         self, tmp_path: Path, remote: str | None, identity_key: str | None, remote_url: str | None
     ) -> None:
-        """remote があれば正規化 remote が identity_key、userinfo を除いた URL が remote_url になる。
+        """H1, H2, H3: remote があれば正規化 remote が identity_key、userinfo を除いた URL が remote_url になる。
 
         remote（origin）が無ければ read_remote_url は None で、repo root の絶対パスが identity_key になる。
         """
@@ -299,13 +461,13 @@ class TestDetectRepoIdentity:
         assert detect_repo_identity(root) == RepoIdentity(identity_key or real_root, real_root, remote_url)
 
     def test_drops_unusable_remote(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """正規化して空になる remote は台帳に残さずパス識別へ落とす。"""
+        """H4: 正規化して空になる remote は台帳に残さずパス識別へ落とす。"""
         root = os.path.realpath(_make_repo(tmp_path / "main"))
         monkeypatch.setattr(repo_identity, "read_remote_url", lambda _root: "file:///")
         assert detect_repo_identity(root) == RepoIdentity(root, root, None)
 
     def test_non_repo_uses_cwd(self, tmp_path: Path) -> None:
-        """git リポジトリでなければ cwd の絶対パスで識別する。"""
+        """H5: git リポジトリでなければ cwd の絶対パスで識別する。"""
         plain = tmp_path / "plain"
         plain.mkdir()
         real = os.path.realpath(plain)
@@ -316,7 +478,7 @@ class TestResolveRepo:
     """DB を絡めたスラッグ採番と upsert のテスト。"""
 
     def test_registers_once_and_reresolves_from_main_and_worktree(self, tmp_path: Path, db: Database) -> None:
-        """初出は素のスラッグで登録し、再解決・worktree からの解決は同じ行（id・first_seen_at）を返す。"""
+        """I1, I2: 初出は素のスラッグで登録し、再解決・worktree からの解決は同じ行（id・first_seen_at）を返す。"""
         root = _make_repo(tmp_path / "claq-dev", remote="git@github.com:aokumablue/claq-dev.git")
         worktree = tmp_path / "wt"
         _git("worktree", "add", "-b", "feature", str(worktree), cwd=root)
@@ -337,9 +499,9 @@ class TestResolveRepo:
             )
         assert len(db.list_repos()) == 1
 
-    @pytest.mark.parametrize("with_remote", [True, False], ids=["remote", "no-remote"])
+    @pytest.mark.parametrize("with_remote", [True, False], ids=["I3-remote", "I3-no-remote"])
     def test_same_directory_name_gets_suffix(self, tmp_path: Path, db: Database, with_remote: bool) -> None:
-        """同名ディレクトリの別リポジトリは（remote 無しでもパス識別で）別行になり -2, -3 が付く。"""
+        """I3: 同名ディレクトリの別リポジトリは（remote 無しでもパス識別で）別行になり -2, -3 が付く。"""
         roots = [
             _make_repo(tmp_path / owner / "app", remote=f"git@github.com:{owner}/app.git" if with_remote else None)
             for owner in ("one", "two", "three")
@@ -350,7 +512,7 @@ class TestResolveRepo:
     def test_adding_changing_and_removing_remote_keeps_repo_id_and_knowledge(
         self, tmp_path: Path, db: Database
     ) -> None:
-        """remote の追加・変更・削除で identity_key が変わっても id を引き継ぎ、知識が到達可能なままであること。
+        """I4: remote の追加・変更・削除で identity_key が変わっても id を引き継ぎ、知識が到達可能なままであること。
 
         引き継がないと、remote 無しで登録済みのリポジトリに ``git remote add origin``
         したとき identity_key が repo root パスから ``github.com/o/r`` へ変わり、
@@ -363,7 +525,9 @@ class TestResolveRepo:
         """
         root = _make_repo(tmp_path / "app")
         before = resolve_repo(root, db)
-        db.upsert_knowledge(_make_knowledge(key="repo-card", scope="repo", repo_id=before.id, title="repo スコープの知識"))
+        db.upsert_knowledge(
+            _make_knowledge(key="repo-card", scope="repo", repo_id=before.id, title="repo スコープの知識")
+        )
         steps = [
             (("remote", "add", "origin", "git@github.com:owner/app.git"), "github.com/owner/app"),
             (("remote", "set-url", "origin", "git@gitlab.com:owner/app.git"), "gitlab.com/owner/app"),
@@ -379,7 +543,7 @@ class TestResolveRepo:
             assert [row.key for row in reachable] == ["repo-card"]
 
     def test_identity_migration_does_not_merge_distinct_repos(self, tmp_path: Path, db: Database) -> None:
-        """root_path が違うリポジトリは remote 追加後も別行のままであること。
+        """I5: root_path が違うリポジトリは remote 追加後も別行のままであること。
 
         移行判定が root_path 一致に限定されており、無関係なリポジトリを
         巻き込まないことの固定。
@@ -397,7 +561,7 @@ class TestResolveRepo:
         assert len(db.list_repos()) == 2
 
     def test_existing_identity_key_wins_over_path_match(self, tmp_path: Path, db: Database) -> None:
-        """目的の identity_key を持つ行があれば、そちらの id を返すこと。
+        """I6: 目的の identity_key を持つ行があれば、そちらの id を返すこと。
 
         判定順（identity_key 一致を先に見る）の固定。逆順だと
         ``UNIQUE(identity_key)`` 違反へ到達しうる。

@@ -1,3 +1,18 @@
+# デシジョンテーブル
+#
+# A. 関数: claq.mem.settings._default_data_dir
+# | ID | CLAQ_DATA_PATH | CLAQ_HOME | 期待値                        | 備考                         |
+# |----|----------------|-----------|-------------------------------|------------------------------|
+# | A1 | 非空           | 任意      | CLAQ_DATA_PATH のパス         | 呼び出し時に読む             |
+# | A2 | 未設定         | 設定あり  | CLAQ_HOME/.claq               | 同一プロセスで A1 の後に変更 |
+# | A3 | 空文字         | 設定あり  | CLAQ_HOME/.claq               | 空文字は未設定と同じに扱う   |
+#
+# B. クラス: claq.mem.settings.Settings
+# | ID | 操作                         | 期待値                                         | 備考             |
+# |----|------------------------------|------------------------------------------------|------------------|
+# | B1 | 構築して導出パスを読む       | data_path / mem.db / logs を返し、何も作らない |                  |
+# | B2 | 削除済みの設定・state API    | 属性が存在しない                               | 再導入を検知する |
+
 """settings のテスト。
 
 Settings はハードコード既定値のみを持つランタイム設定であり、
@@ -34,27 +49,8 @@ def _patch_default_data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
     monkeypatch.setattr(settings_mod, "_default_data_dir", lambda: tmp_path)
 
 
-def test_defaults_and_derived_paths_without_touching_disk(tmp_path: Path) -> None:
-    """既定値と導出パスを返し、構築してもファイルを 1 つも作らない。"""
-    s = Settings()
-
-    assert (s.data_path, s.db_path, s.log_dir) == (
-        tmp_path,
-        tmp_path / "mem.db",
-        tmp_path / "logs",
-    )
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_removed_settings_and_state_api_stay_absent() -> None:
-    """削除済みの設定項目・state 永続化 API が Settings に存在しない（インスタンス経由でクラス属性も見る）。"""
-    s = Settings()
-    for name in _REMOVED_ATTRIBUTES:
-        assert not hasattr(s, name), name
-
-
 def test_default_data_dir_reads_env_at_call_time(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """呼び出しのたびに、CLAQ_DATA_PATH があればそれを、無ければ CLAQ_HOME 配下の .claq をデータディレクトリにする。
+    """A1, A2: 呼び出しのたびに、CLAQ_DATA_PATH があればそれを、無ければ CLAQ_HOME 配下の .claq をデータディレクトリにする。
 
     利用者の環境の CLAQ_HOME / CLAQ_DATA_PATH に結果が左右されないよう、両方をテストの中で決める。
     """
@@ -66,3 +62,30 @@ def test_default_data_dir_reads_env_at_call_time(monkeypatch: pytest.MonkeyPatch
     monkeypatch.delenv("CLAQ_DATA_PATH")
     monkeypatch.setenv("CLAQ_HOME", str(tmp_path))
     assert settings_mod.Settings().data_path == tmp_path / BASE_DIR_NAME
+
+
+def test_default_data_dir_treats_empty_data_path_as_unset(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A3: CLAQ_DATA_PATH が空文字なら未設定と同じに CLAQ_HOME 配下の .claq を使う（カレントディレクトリを DB の置き場にしない）。"""
+    monkeypatch.setattr(settings_mod, "_default_data_dir", _REAL_DEFAULT_DATA_DIR)
+    monkeypatch.setenv("CLAQ_DATA_PATH", "")
+    monkeypatch.setenv("CLAQ_HOME", str(tmp_path))
+    assert settings_mod.Settings().data_path == tmp_path / BASE_DIR_NAME
+
+
+def test_defaults_and_derived_paths_without_touching_disk(tmp_path: Path) -> None:
+    """B1: 既定値と導出パスを返し、構築してもファイルを 1 つも作らない。"""
+    s = Settings()
+
+    assert (s.data_path, s.db_path, s.log_dir) == (
+        tmp_path,
+        tmp_path / "mem.db",
+        tmp_path / "logs",
+    )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_removed_settings_and_state_api_stay_absent() -> None:
+    """B2: 削除済みの設定項目・state 永続化 API が Settings に存在しない（インスタンス経由でクラス属性も見る）。"""
+    s = Settings()
+    for name in _REMOVED_ATTRIBUTES:
+        assert not hasattr(s, name), name
