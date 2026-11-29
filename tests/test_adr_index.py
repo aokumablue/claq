@@ -1,3 +1,13 @@
+# デシジョンテーブル
+#
+# A. 軸: docs/adr/ のトピックファイル構成
+# | ID | 規則                                                                 | 期待値 | 備考                         |
+# |----|----------------------------------------------------------------------|--------|------------------------------|
+# | A1 | README のトピック表とディスク上の `<slug>.md` が過不足なく一致        | 満たす | README・template は除く      |
+# | A2 | 各トピックが「共通原則」とそれ以外の決定節を持つ                     | 満たす |                              |
+# | A3 | 各トピックが他のトピックファイル名へ言及しない                       | 満たす | 1 ファイルで完結させる       |
+# | A4 | リポジトリのテキストファイルに採番 ID（ADR-NNNN）が無い              | 満たす | .git / .venv などは走査しない |
+
 """``docs/adr/`` のトピックファイル構成とインデックスの整合を検証する構造テスト。
 
 ファイル名は役割ごとの slug（連番なし）。README のトピック表とディスク上の
@@ -26,7 +36,7 @@ def _topic_files() -> list[Path]:
 
 
 def test_topic_table_lists_every_topic_file() -> None:
-    """README の「トピック」表が、ディスク上のトピックファイルを過不足なく挙げること。"""
+    """A1: README の「トピック」表が、ディスク上のトピックファイルを過不足なく挙げること。"""
     readme = (_ADR_DIR / "README.md").read_text(encoding="utf-8")
     listed = set(re.findall(r"^\| \[([a-z0-9-]+\.md)\]\(", readme, re.MULTILINE))
     actual = {p.name for p in _topic_files()}
@@ -34,7 +44,7 @@ def test_topic_table_lists_every_topic_file() -> None:
 
 
 def test_topic_files_have_common_principles_and_a_decision_section() -> None:
-    """各トピックファイルが「共通原則」と、それ以外の決定節を持つこと。"""
+    """A2: 各トピックファイルが「共通原則」と、それ以外の決定節を持つこと。"""
     missing: list[str] = []
     for path in _topic_files():
         headings = re.findall(r"^## (.+)$", path.read_text(encoding="utf-8"), re.MULTILINE)
@@ -46,7 +56,7 @@ def test_topic_files_have_common_principles_and_a_decision_section() -> None:
 
 
 def test_topic_files_are_self_contained() -> None:
-    """各トピックファイルの本文が、他のトピックファイル名へ言及しないこと。
+    """A3: 各トピックファイルの本文が、他のトピックファイル名へ言及しないこと。
 
     トピックを分割・統合するたびに他ファイルへの言及が追従を要し、追従を忘れた言及から古びる。
     1 ファイルで完結させ、追従対象を無くす。
@@ -75,7 +85,7 @@ def _serial_id_hits(path: Path) -> list[str]:
 
 
 def test_repo_does_not_use_adr_serial_ids() -> None:
-    """採番 ID をリポジトリへ残さないこと。参照はトピックファイル名で行う。"""
+    """A4: 採番 ID をリポジトリへ残さないこと。参照はトピックファイル名で行う。"""
     hits = [
         hit
         for path in _REPO_ROOT.rglob("*")

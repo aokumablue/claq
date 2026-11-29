@@ -1,3 +1,15 @@
+# デシジョンテーブル
+#
+# A. 関数: plugins/claq/scripts/grok.sh
+# | ID | ~/.grok の状態                                      | 期待値                                            | 備考                             |
+# |----|-----------------------------------------------------|---------------------------------------------------|----------------------------------|
+# | A1 | launcher.py を含む claq-* が 1 つ                   | symlink を張り「linked ->」、0。再実行しても同じ  |                                  |
+# | A2 | claq-* が無い                                       | 「no installed claq-* found」、非 0、link を作らない | exit 0 だと成功と区別できない   |
+# | A3 | claq-* はあるが launcher.py を含まない              | A2 と同じ                                         | 候補から外す                     |
+# | A4 | 候補が複数                                          | mtime 最新へ張る                                  | grok_plugin_root と同じ選択規則  |
+# | A5 | ~/.grok/plugins/claq が空でない実ディレクトリ       | 「could not link」、非 0、触らない                |                                  |
+# | A6 | ~/.grok/plugins がファイル（link 作成が OSError）   | 「could not link …: <理由>」、非 0                |                                  |
+
 """grok.sh のテスト。"""
 
 from __future__ import annotations
@@ -29,7 +41,7 @@ def _make_installed_plugin(home: Path, name: str) -> Path:
 
 
 def test_links_installed_plugin_and_rerun_is_idempotent(tmp_path: Path) -> None:
-    """installed-plugins/claq-* があれば symlink を張って linked -> を出し、再実行してもエラーにならない。"""
+    """A1: installed-plugins/claq-* があれば symlink を張って linked -> を出し、再実行してもエラーにならない。"""
     target = _make_installed_plugin(tmp_path, "claq-abc123")
     link = tmp_path / ".grok" / "plugins" / "claq"
 
@@ -43,7 +55,7 @@ def test_links_installed_plugin_and_rerun_is_idempotent(tmp_path: Path) -> None:
 
 
 def test_no_installed_plugin_exits_nonzero_without_link(tmp_path: Path) -> None:
-    """installed-plugins が無ければ symlink を作らず非 0 で終わる（exit 0 だと呼び出し側が成功と区別できない）。"""
+    """A2: installed-plugins が無ければ symlink を作らず非 0 で終わる（exit 0 だと呼び出し側が成功と区別できない）。"""
     result = _run_script(tmp_path)
 
     assert "no installed claq-* found" in result.stderr
@@ -51,8 +63,19 @@ def test_no_installed_plugin_exits_nonzero_without_link(tmp_path: Path) -> None:
     assert not (tmp_path / ".grok" / "plugins" / "claq").exists()
 
 
+def test_install_without_launcher_is_not_a_candidate(tmp_path: Path) -> None:
+    """A3: launcher.py を含まない claq-* は候補にせず、未導入と同じく非 0 で終わる。"""
+    (tmp_path / ".grok" / "installed-plugins" / "claq-broken").mkdir(parents=True)
+
+    result = _run_script(tmp_path)
+
+    assert result.returncode != 0
+    assert "no installed claq-* found" in result.stderr
+    assert not (tmp_path / ".grok" / "plugins" / "claq").exists()
+
+
 def test_picks_newest_install_like_the_python_resolver(tmp_path: Path) -> None:
-    """複数インストールが同居する場合、辞書順の先頭・末尾ではなく mtime 最新を選ぶこと。
+    """A4: 複数インストールが同居する場合、辞書順の先頭・末尾ではなく mtime 最新を選ぶこと。
 
     シェル側が glob の端を採ると、実行される bootstrap コードと symlink の張り先が別バージョンになりうる。
     """
@@ -65,3 +88,28 @@ def test_picks_newest_install_like_the_python_resolver(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert (tmp_path / ".grok" / "plugins" / "claq").resolve() == installs["claq-mmm555"].resolve()
+
+
+def test_refuses_to_replace_a_non_empty_directory(tmp_path: Path) -> None:
+    """A5: リンク位置に空でない実ディレクトリがあれば触らず、「could not link」で非 0 を返す。"""
+    _make_installed_plugin(tmp_path, "claq-abc123")
+    occupied = tmp_path / ".grok" / "plugins" / "claq"
+    occupied.mkdir(parents=True)
+    (occupied / "keep.txt").write_text("x", encoding="utf-8")
+
+    result = _run_script(tmp_path)
+
+    assert result.returncode != 0
+    assert "could not link ~/.grok/plugins/claq" in result.stderr
+    assert (occupied / "keep.txt").is_file()
+
+
+def test_reports_os_error_when_link_cannot_be_created(tmp_path: Path) -> None:
+    """A6: リンクの親を作れない（~/.grok/plugins がファイル）なら、理由付きで「could not link」を出し非 0 を返す。"""
+    _make_installed_plugin(tmp_path, "claq-abc123")
+    (tmp_path / ".grok" / "plugins").write_text("not a directory", encoding="utf-8")
+
+    result = _run_script(tmp_path)
+
+    assert result.returncode != 0
+    assert "could not link ~/.grok/plugins/claq: " in result.stderr

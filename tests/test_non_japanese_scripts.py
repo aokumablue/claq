@@ -1,3 +1,19 @@
+# デシジョンテーブル
+#
+# A. 軸: 配布物・開発用スキル・tests・tools のテキストファイルに現れる文字体系
+# | ID | 文字体系                                  | 免除                          | 期待値   | 備考                         |
+# |----|-------------------------------------------|-------------------------------|----------|------------------------------|
+# | A1 | ハングル                                  | 多言語フィクスチャ 1 ファイル | 現れない | 専用ブロックで判定           |
+# | A2 | JIS X 0208 に符号化できない CJK 漢字      | なし                          | 現れない | 簡体字の疑い（網羅ではない） |
+# | A3 | キリル・タイ・アラビア文字                | なし                          | 現れない |                              |
+# | A4 | Δ・Σ 以外のギリシャ文字                   | なし                          | 現れない | 技術記法だけ許す             |
+#
+# B. 関数: _outside_japanese（検知器）
+# | ID | 文字                     | 期待値 | 備考                 |
+# |----|--------------------------|--------|----------------------|
+# | B1 | 既知の簡体字・中国語専用字 | True   | 検知器に歯がある     |
+# | B2 | 日本語の常用漢字         | False  | 過検出しない         |
+
 """日本語以外の文字体系（中国語・韓国語など）の混入を検出する構造テスト。
 
 翻訳や引用の過程で簡体字やハングルが紛れ込むことがある。定義ファイルはモデルが
@@ -116,16 +132,16 @@ def _unexpected_greek(char: str) -> bool:
 @pytest.mark.parametrize(
     ("label", "predicate", "exempt"),
     [
-        pytest.param("ハングルの混入", _is_hangul, _MULTILINGUAL_FIXTURES, id="hangul-outside-fixtures"),
-        pytest.param("日本語標準外の漢字（簡体字などの疑い）", _outside_japanese, frozenset(), id="cjk-outside-jis"),
-        pytest.param("キリル文字の混入", _block(0x0400, 0x04FF), frozenset(), id="cyrillic"),
-        pytest.param("タイ文字の混入", _block(0x0E00, 0x0E7F), frozenset(), id="thai"),
-        pytest.param("アラビア文字の混入", _block(0x0600, 0x06FF), frozenset(), id="arabic"),
-        pytest.param("想定外のギリシャ文字", _unexpected_greek, frozenset(), id="greek-outside-notation"),
+        pytest.param("ハングルの混入", _is_hangul, _MULTILINGUAL_FIXTURES, id="A1-hangul-outside-fixtures"),
+        pytest.param("日本語標準外の漢字（簡体字などの疑い）", _outside_japanese, frozenset(), id="A2-cjk-outside-jis"),
+        pytest.param("キリル文字の混入", _block(0x0400, 0x04FF), frozenset(), id="A3-cyrillic"),
+        pytest.param("タイ文字の混入", _block(0x0E00, 0x0E7F), frozenset(), id="A3-thai"),
+        pytest.param("アラビア文字の混入", _block(0x0600, 0x06FF), frozenset(), id="A3-arabic"),
+        pytest.param("想定外のギリシャ文字", _unexpected_greek, frozenset(), id="A4-greek-outside-notation"),
     ],
 )
 def test_no_unexpected_scripts(label: str, predicate: Callable[[str], bool], exempt: frozenset[str]) -> None:
-    """想定しない文字体系の文字が、免除ファイル以外に現れないこと。"""
+    """A1, A2, A3, A4: 想定しない文字体系の文字が、免除ファイル以外に現れないこと。"""
     violations = [
         message
         for path in _target_files()
@@ -137,7 +153,7 @@ def test_no_unexpected_scripts(label: str, predicate: Callable[[str], bool], exe
 
 
 def test_detector_catches_known_simplified_characters() -> None:
-    """既知の簡体字・中国語専用字を実際に検出できること。
+    """B1, B2: 既知の簡体字・中国語専用字を実際に検出し、日本語の常用漢字は落とさないこと。
 
     検知器に歯があることの確認。日本語の常用漢字を落とさないことも同時に見る
     （過検出で正当なファイルを落とすと、検査ごと無効化されるため）。

@@ -1,3 +1,10 @@
+# デシジョンテーブル
+#
+# A. 軸: plugins/claq/.claude-plugin/plugin.json の component 宣言
+# | ID | フィールド          | 期待値                      | 備考                                        |
+# |----|---------------------|-----------------------------|---------------------------------------------|
+# | A1 | agents / skills / commands | agents は置かない、skills・commands は directory 形式 | ファイル配列の agents は Agents (0) に退行 |
+
 """`.claude-plugin/plugin.json` がホストへ全 component を登録できる形であることを検証する。
 
 Claude Code 2.1.220〜2.1.247 で観測した非互換への回帰テスト。manifest の
@@ -22,7 +29,7 @@ _MANIFEST = Path(__file__).resolve().parents[1] / "plugins" / "claq" / ".claude-
 
 
 def test_manifest_leaves_agents_to_auto_discovery_and_declares_skills_commands_as_directories() -> None:
-    """manifest に ``agents`` フィールドが無く、``skills`` / ``commands`` は directory 形式で宣言されていること。
+    """A1: manifest に ``agents`` フィールドが無く、``skills`` / ``commands`` は directory 形式で宣言されていること。
 
     ``agents`` をファイルパス配列に戻すとホスト上で ``Agents (0)`` に退行し、agent へ委譲する
     全 workflow が静かに機能しなくなる。静かに壊れるため人間の目視では気づけない。

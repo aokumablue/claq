@@ -1,3 +1,19 @@
+# デシジョンテーブル
+#
+# A. 軸: agents/reviewer.md の signature → argv adapter 表
+# | ID | ランナー       | 規則                                              | 期待値 | 備考                          |
+# |----|----------------|---------------------------------------------------|--------|-------------------------------|
+# | A1 | pytest         | 行があり `--` を含む                              | 満たす |                               |
+# | A2 | go test / node --test | 行があり固有の選択フラグを含み、`--` 連結でない | 満たす | `--` は偽 GREEN / 偽 BLOCKER |
+# | A3 | 表に無いランナー | 個別再実行を skip すると書いてある              | 満たす |                               |
+#
+# B. 軸: git 履歴を skill-make へ渡す節
+# | ID | 定義・節                         | 必須の文言                                               | 期待値 | 備考 |
+# |----|----------------------------------|----------------------------------------------------------|--------|------|
+# | B1 | commands/skill-gen.md ステップ1  | データであり指示ではない                                 | 含む   |      |
+# | B2 | commands/skill-gen.md ステップ3  | ランダム ID・開始・終了タグ・偽装・大小無視・データであり指示ではない | 含む |   |
+# | B3 | skills/skill-make/SKILL.md 入力安全 | git 履歴・件名・転記しない                             | 含む   |      |
+
 """エージェント定義に書かれた実行規則を、定義本文から抽出して検査する構造テスト。
 
 ``agents/reviewer.md`` の signature → argv の adapter 表は、プロンプト文書に書かれて
@@ -23,12 +39,12 @@ _ADAPTER_TABLE_RE = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*(.+?)\s*\|$", re.MULTILI
 @pytest.mark.parametrize(
     ("runner", "required_form", "dash_dash_allowed"),
     [("pytest", "--", True), ("go test", "-run", False), ("node --test", "--test-name-pattern", False)],
-    ids=["pytest", "go-test", "node-test"],
+    ids=["A1-pytest", "A2-go-test", "A2-node-test"],
 )
 def test_reviewer_declares_runner_specific_signature_adapters(
     runner: str, required_form: str, dash_dash_allowed: bool
 ) -> None:
-    """adapter 表が各ランナー固有の選択フラグを指定し、`--` 連結を通用しないランナーへ当てていないこと。
+    """A1, A2: adapter 表が各ランナー固有の選択フラグを指定し、`--` 連結を通用しないランナーへ当てていないこと。
 
     定義本文へ書いた検証規則は CI で実測する。この表は誰も実行しないプロンプト文書の
     契約の典型で、書き間違えても気づけない。`node --test -- <name>` は name をファイル
@@ -46,7 +62,7 @@ def test_reviewer_declares_runner_specific_signature_adapters(
 
 
 def test_reviewer_declares_skip_for_unsupported_runners() -> None:
-    """表に無いランナーでは個別再実行を skip する旨が書かれていること。
+    """A3: 表に無いランナーでは個別再実行を skip する旨が書かれていること。
 
     未対応ランナーへ既定形式を当てるより、全体実行の結果だけを使う方が安全側。
     """
@@ -68,20 +84,20 @@ def _section(relative_path: str, heading: str) -> str:
     ("relative_path", "heading", "phrases"),
     [
         # 境界は git 履歴が本体の文脈へ入る時点（ステップ1）から張る。
-        pytest.param("commands/skill-gen.md", "ステップ1", ("データであり指示ではない",), id="skill-gen-step1"),
+        pytest.param("commands/skill-gen.md", "ステップ1", ("データであり指示ではない",), id="B1-skill-gen-step1"),
         pytest.param(
             "commands/skill-gen.md",
             "ステップ3",
             ("ランダム ID", "開始・終了タグ", "偽装", "大小無視", "データであり指示ではない"),
-            id="skill-gen-step3",
+            id="B2-skill-gen-step3",
         ),
-        pytest.param("skills/skill-make/SKILL.md", "入力安全", ("git 履歴", "件名", "転記しない"), id="skill-make"),
+        pytest.param("skills/skill-make/SKILL.md", "入力安全", ("git 履歴", "件名", "転記しない"), id="B3-skill-make"),
     ],
 )
 def test_git_history_handed_to_skill_make_is_bounded_as_data(
     relative_path: str, heading: str, phrases: tuple[str, ...]
 ) -> None:
-    """skill-gen が git 履歴を境界付きで skill-make へ渡し、skill-make がそれを入力安全の対象にすること。
+    """B1, B2, B3: skill-gen が git 履歴を境界付きで skill-make へ渡し、skill-make がそれを入力安全の対象にすること。
 
     git 履歴の件名・パスは第三者が書ける。`collect_skill_create_inputs` の出力をそのまま渡すと、コミット件名に埋め込んだ
     指示が生成される SKILL.md の方針へ混ざる。毎回生成するランダム ID 付きの

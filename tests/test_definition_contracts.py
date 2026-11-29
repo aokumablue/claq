@@ -1,3 +1,20 @@
+# デシジョンテーブル
+#
+# A. 軸: agents / skills / commands の定義どうしの一致（条件を満たす定義 → 守るべき規則）
+# | ID  | 条件を満たす定義                                         | 規則                                                    | 期待値 | 備考                              |
+# |-----|----------------------------------------------------------|---------------------------------------------------------|--------|-----------------------------------|
+# | A1  | 停止 4 種文言の断片を書く                                | 4 種を正本と同じ順・文言で書く                          | 満たす |                                   |
+# | A2  | 「## 停止点」を持つ・context: fork の skill              | 停止 4 種文言を含む                                     | 満たす |                                   |
+# | A3  | loop-dev を本文で名指しする command                      | loop-dev の description と release-verify の一覧に一致  | 満たす |                                   |
+# | A4  | agents の本文                                            | `../` の md 参照を持たない                              | 満たす | サブエージェントは cwd で始まる   |
+# | A5  | 「実装の手順」見出し・「追加した防御」への言及を持つ     | 返却形式に「追加した防御」欄を持つ                      | 満たす |                                   |
+# | A6  | claq:planner を起動する                                  | `mode: evaluate|decide` を明記                          | 満たす |                                   |
+# | A7  | 学びの候補を報告する agent / それを起動する定義          | 返却形式に欄を持つ / 候補を取捨する手順を持つ           | 満たす | 子は知識カードを書かない          |
+# | A8  | loop-dev → tdd-writer の依頼                             | task_type を渡す                                        | 満たす |                                   |
+# | A9  | claq:security-auditor を起動する定義                     | Bash を持たない子へ監査対象を依頼文で渡す               | 満たす |                                   |
+# | A10 | `../` の md 参照を持つ command                           | 基準ディレクトリの求め方を書く                          | 満たす |                                   |
+# | A11 | command が起動する・モデルが自ら起動する fork の skill   | background: false を持つ                                | 満たす | 結果が次の手順を決める            |
+
 """agents/skills/commands の定義どうしで一致していなければならない文言・一覧を検証する構造テスト。
 
 定義 md は互いを import しないため、片方だけ書き換えると食い違いが実行時まで残る。
@@ -61,7 +78,7 @@ def _loop_dev_callers() -> set[str]:
 
 
 def test_stop_phrase_is_identical_everywhere() -> None:
-    """停止 4 種文言の一部を書く定義は、4 種を同じ順・同じ文言で書く。"""
+    """A1: 停止 4 種文言の一部を書く定義は、4 種を同じ順・同じ文言で書く。"""
     partial = [
         str(path)
         for path, text in _corpus()
@@ -71,7 +88,7 @@ def test_stop_phrase_is_identical_everywhere() -> None:
 
 
 def test_stop_section_and_fork_definitions_use_stop_phrase() -> None:
-    """「## 停止点」見出しを持つ定義と、frontmatter が `context: fork` の skill は停止 4 種文言を含む。"""
+    """A2: 「## 停止点」見出しを持つ定義と、frontmatter が `context: fork` の skill は停止 4 種文言を含む。"""
     missing = [
         str(path)
         for path, text in _corpus()
@@ -81,7 +98,7 @@ def test_stop_section_and_fork_definitions_use_stop_phrase() -> None:
 
 
 def test_loop_dev_delegators_match_commands() -> None:
-    """loop-dev の description と release-verify の委譲元一覧は、loop-dev を起動する command と一致する。"""
+    """A3: loop-dev の description と release-verify の委譲元一覧は、loop-dev を起動する command と一致する。"""
     callers = _loop_dev_callers()
     description = (_ROOT / "skills" / "loop-dev" / "SKILL.md").read_text(encoding="utf-8")
     listed = (_ROOT.parent.parent / ".claude" / "skills" / "release-verify" / "SKILL.md").read_text(encoding="utf-8")
@@ -94,7 +111,7 @@ def test_loop_dev_delegators_match_commands() -> None:
 
 
 def test_agents_have_no_parent_relative_md_reference() -> None:
-    """agents の本文は `../` の md 参照を持たない（サブエージェントは cwd で始まり解決できない）。"""
+    """A4: agents の本文は `../` の md 参照を持たない（サブエージェントは cwd で始まり解決できない）。"""
     offenders = [
         f"{path}: {ref}"
         for path, text in _corpus()
@@ -105,7 +122,7 @@ def test_agents_have_no_parent_relative_md_reference() -> None:
 
 
 def test_defense_pointer_has_matching_report_field() -> None:
-    """「実装の手順」見出し（## / ###）を持つ定義と、報告の「追加した防御」へ残すよう求める定義は、その欄を持つ。"""
+    """A5: 「実装の手順」見出し（## / ###）を持つ定義と、報告の「追加した防御」へ残すよう求める定義は、その欄を持つ。"""
     missing = [
         str(path)
         for path, text in _corpus()
@@ -115,7 +132,7 @@ def test_defense_pointer_has_matching_report_field() -> None:
 
 
 def test_planner_callers_state_mode() -> None:
-    """claq:planner を起動する定義は、依頼文へ書く `mode:` を明記する。"""
+    """A6: claq:planner を起動する定義は、依頼文へ書く `mode:` を明記する。"""
     missing = [
         str(path)
         for path, text in _corpus()
@@ -125,7 +142,7 @@ def test_planner_callers_state_mode() -> None:
 
 
 def test_callers_of_candidate_reporting_agents_consume_candidates() -> None:
-    """学びの候補を呼び出し元へ報告する agent は返却形式にその欄を持ち、起動する定義は候補を取捨する手順を持つ。
+    """A7: 学びの候補を呼び出し元へ報告する agent は返却形式にその欄を持ち、起動する定義は候補を取捨する手順を持つ。
 
     子は自分では知識カードを書かないため、欄が無いか呼び出し元が拾わなければ候補は失われる。
     """
@@ -152,7 +169,7 @@ def test_callers_of_candidate_reporting_agents_consume_candidates() -> None:
 
 
 def test_tdd_writer_receives_task_type_from_loop_dev() -> None:
-    """loop-dev は tdd-writer への依頼文に `task_type` を載せる（tdd-writer は `task_type: test` で経路を変える）。"""
+    """A8: loop-dev は tdd-writer への依頼文に `task_type` を載せる（tdd-writer は `task_type: test` で経路を変える）。"""
     loop_dev = (_ROOT / "skills" / "loop-dev" / "SKILL.md").read_text(encoding="utf-8")
     tdd_writer = (_ROOT / "agents" / "tdd-writer.md").read_text(encoding="utf-8")
     assert "`task_type: test`" in tdd_writer
@@ -161,7 +178,7 @@ def test_tdd_writer_receives_task_type_from_loop_dev() -> None:
 
 
 def test_security_auditor_callers_hand_over_diff() -> None:
-    """claq:security-auditor を起動する定義は、Bash を持たない子へ監査対象を依頼文で渡す手順を持つ。"""
+    """A9: claq:security-auditor を起動する定義は、Bash を持たない子へ監査対象を依頼文で渡す手順を持つ。"""
     tools = extract_frontmatter((_ROOT / "agents" / "security-auditor.md").read_text(encoding="utf-8")) or {}
     assert "Bash" not in str(tools.get("tools", ""))
     missing = [
@@ -173,7 +190,7 @@ def test_security_auditor_callers_hand_over_diff() -> None:
 
 
 def test_commands_with_relative_md_reference_state_base() -> None:
-    """`../` の md 参照を持つ command は、基準ディレクトリの求め方を書く（command の読み込みに基準は付かない）。"""
+    """A10: `../` の md 参照を持つ command は、基準ディレクトリの求め方を書く（command の読み込みに基準は付かない）。"""
     missing = [
         str(path)
         for path, text in _corpus()
@@ -183,7 +200,7 @@ def test_commands_with_relative_md_reference_state_base() -> None:
 
 
 def test_forked_skills_invoked_by_commands_run_in_foreground() -> None:
-    """結果が次の手順を決める fork の skill は `background: false` を持つ（既定は後のターンに結果が届く）。"""
+    """A11: 結果が次の手順を決める fork の skill は `background: false` を持つ（既定は後のターンに結果が届く）。"""
     invoked = _MODEL_INVOKED_FORKS | {
         name
         for path, text in _corpus()

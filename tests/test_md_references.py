@@ -1,3 +1,26 @@
+# デシジョンテーブル
+#
+# A. 軸: 定義 md（agents / skills / commands と開発用スキル）が名指しするものと実体の一致
+# | ID  | 対象 | 規則 | 期待値 | 備考 |
+# |-----|------|------|--------|------|
+# | A1 | バッククォート内の `.md` 参照 | 記載ファイル相対（docs/adr/ はリポジトリ直下）で実在に解決する | 満たす | 利用者側のファイルは除外表で免除 |
+# | A2 | code-refiner / harness-tuner | 入力不足で即 FAIL する契約を明記 | 満たす |  |
+# | A3 | README の Commands 表 | commands/*.md と過不足なく一致 | 満たす |  |
+# | A4 | README の Agents / Skills / Commands 件数 | 実体の件数と一致 | 満たす |  |
+# | A5 | agents / skills / commands の md | ベンダ固有パスを含まない | 満たす | ホスト非依存 |
+# | A6 | claq_run / claq_mem_learn を呼ぶシェルフェンス | 同じフェンス内で env.sh を source する | 満たす |  |
+# | A7 | mem learn の呼び出し | --status / --source を渡さない | 満たす | agent 由来は常に pending |
+# | A8 | agents/*.md の tools | 期待マップと完全一致し Task を持たない | 満たす |  |
+# | A9 | 「## 見出し」形式の節参照 | 同一ファイルか同一行の .md の見出しに解決する | 満たす |  |
+# | A10 | 節参照ヘルパー（検知器） | 壊れた参照を検出し、正しい参照・テンプレート見出し・他ファイル参照を通す | 満たす | 検出範囲の縮小を防ぐ |
+# | A11 | `claq:<name>` | agents / skills / commands に実在 | 満たす |  |
+# | A12 | claq_run / python3 -m のモジュール | import 可能 | 満たす |  |
+# | A13 | md のルーブリック版 | RUBRIC_VERSION と一致し、食い違う版表記が無い | 満たす |  |
+# | A14 | md の `name(...)` | 実装に定義がある | 満たす |  |
+# | A15 | スキルのスケルトン関数 | そのスキルの md でだけ定義済み扱い | 満たす |  |
+# | A16 | シェルフェンスの claq_* / collect_* | claq-helpers.sh に定義がある | 満たす |  |
+# | A17 | md の max_score 表記 | 実際の repo 監査の満点と一致 | 満たす |  |
+
 """agents/skills/commands の md（コンポーネント名・モジュール名は開発用スキルも）が名指しするものの実在と一致を検証する構造テスト。
 
 md の本文は import にも型検査にも現れないため、参照切れは実行時の Read 失敗（プロンプト破損）に
@@ -62,7 +85,7 @@ def _broken_md_ref(md_file: Path, ref: str) -> str | None:
 
 
 def test_relative_md_references_resolve() -> None:
-    """バッククォート内の .md 参照が、記載ファイルからの相対で実在に解決されること。
+    """A1: バッククォート内の .md 参照が、記載ファイルからの相対で実在に解決されること。
 
     実行時にこの md を読むモデルの cwd は利用者のプロジェクトであり、plugin root
     相対も repo root 相対も解決手段を持たない。referrer 相対だけが唯一実行可能な
@@ -90,7 +113,7 @@ def test_relative_md_references_resolve() -> None:
 
 
 def test_code_refiner_and_harness_tuner_have_missing_input_fail_contract() -> None:
-    """入力不足時に即 FAIL する契約が 2 エージェント定義に明示されていること。"""
+    """A2: 入力不足時に即 FAIL する契約が 2 エージェント定義に明示されていること。"""
     refiner = (_ROOT / "agents" / "code-refiner.md").read_text(encoding="utf-8")
     tuner = (_ROOT / "agents" / "harness-tuner.md").read_text(encoding="utf-8")
 
@@ -105,7 +128,7 @@ def test_code_refiner_and_harness_tuner_have_missing_input_fail_contract() -> No
 
 
 def test_readme_command_table_matches_filesystem() -> None:
-    """README の Commands 表リンクが `commands/*.md` の実体と過不足なく一致すること。
+    """A3: README の Commands 表リンクが `commands/*.md` の実体と過不足なく一致すること。
 
     リンク切れだけでなく、ファイルは存在するのに表から抜けている（在庫ドリフト）も検出する。
     """
@@ -116,7 +139,7 @@ def test_readme_command_table_matches_filesystem() -> None:
 
 
 def test_readme_agent_skill_command_counts_match_filesystem() -> None:
-    """README 内 `Agents (N)` / `Skills (N` / `Commands (N)` の件数表記が実体と一致すること。
+    """A4: README 内 `Agents (N)` / `Skills (N` / `Commands (N)` の件数表記が実体と一致すること。
 
     `Agents (16)`（実 13）のような在庫ドリフトを防ぐため、表記が複数箇所に
     あってもすべて実数と一致することを確認する。
@@ -160,7 +183,7 @@ def _bash_fences() -> Iterator[tuple[Path, str]]:
 
 
 def test_md_surfaces_have_no_vendor_specific_paths() -> None:
-    """agents/skills/commands の md にベンダ固有パスが 1 件も出現しないこと。
+    """A5: agents/skills/commands の md にベンダ固有パスが 1 件も出現しないこと。
 
     ``CLAUDE_PLUGIN_ROOT`` は Bash tool の環境変数に乗らない（実測）ため、
     plugin root の解決はもう md に書かない。``~/.claq/env.sh`` ポインタ
@@ -181,7 +204,7 @@ def test_md_surfaces_have_no_vendor_specific_paths() -> None:
 
 
 def test_claq_run_bash_fences_bootstrap_in_same_block() -> None:
-    """``claq_run``/``claq_mem_learn`` を呼ぶ ```bash フェンスが、同一フェンス内に env.sh の bootstrap を持つこと。
+    """A6: ``claq_run``/``claq_mem_learn`` を呼ぶ ```bash フェンスが、同一フェンス内に env.sh の bootstrap を持つこと。
 
     shell 関数は Bash tool 呼び出しを跨いで継続しない。「別のコードブロックで
     source 済み」という前提は実行時に ``claq_run: command not found``
@@ -196,7 +219,7 @@ def test_claq_run_bash_fences_bootstrap_in_same_block() -> None:
 
 
 def test_mem_learn_invocations_pass_no_status_or_source_flag() -> None:
-    r"""``claq_mem_learn`` 呼び出しは ``--status``/``--source`` を渡さないこと。
+    r"""A7: ``claq_mem_learn`` 呼び出しは ``--status``/``--source`` を渡さないこと。
 
     `runtime/claq-helpers.sh` の `claq_mem_learn` は `--status`/`--source`
     の option parsing を持たない（未知オプションで exit 2）。md がこれらを渡す
@@ -235,7 +258,7 @@ def _declared_tools(agent_name: str) -> set[str]:
 
 
 def test_agent_tools_match_expected_exactly() -> None:
-    """agents/*.md の実体と tools 宣言が期待マップと完全一致し、どのエージェントも Task を持たないこと。
+    """A8: agents/*.md の実体と tools 宣言が期待マップと完全一致し、どのエージェントも Task を持たないこと。
 
     security-auditor の read-only は「本文の約束」ではなく tools 権限による技術的
     強制であり、reviewer との権限非対称は docs/adr/definition-and-subagent-design.md の決定そのもの。同ファイルは
@@ -329,7 +352,7 @@ def _section_ref_resolves(md_file: Path, ref: str, targets: tuple[str, ...]) -> 
 
 
 def test_intra_document_section_references_resolve() -> None:
-    """節参照が、同一ファイルまたは同一行で指した .md の見出しとして実在すること。
+    """A9: 節参照が、同一ファイルまたは同一行で指した .md の見出しとして実在すること。
 
     節を削除・改名したときに参照だけが残ると、モデルは存在しないルールを探し、
     見つからないまま幻覚で補完する。
@@ -346,7 +369,7 @@ def test_intra_document_section_references_resolve() -> None:
 
 
 def test_section_ref_helpers_detect_and_accept() -> None:
-    """節参照ヘルパーが、壊れた参照を検出し正しい参照を通すこと。
+    """A10: 節参照ヘルパーが、壊れた参照を検出し正しい参照を通すこと。
 
     本体テストはコーパス経由でしかヘルパーを実行しないため、正規表現を将来
     狭めても静かに検出範囲だけが縮む。陽性・陰性を直接固定する。
@@ -406,7 +429,7 @@ _MODULE_REF_RE = re.compile(r"(?:claq_run|python3 -m)\s+(claq(?:_dev)?(?:\.[A-Za
 
 
 def test_plugin_component_references_exist() -> None:
-    """md が名指しする `claq:<name>` が agents/skills/commands に実在すること。
+    """A11: md が名指しする `claq:<name>` が agents/skills/commands に実在すること。
 
     エージェント名・スキル名は文字列でしか書けず、綴りを間違えても、または
     リネーム後に参照が残っても、実行するまで気づけない（呼び出し元は該当なし
@@ -427,7 +450,7 @@ def test_plugin_component_references_exist() -> None:
 
 
 def test_claq_run_module_references_are_importable() -> None:
-    """md が `claq_run` / `python3 -m` で起動する Python モジュールが import 可能であること。
+    """A12: md が `claq_run` / `python3 -m` で起動する Python モジュールが import 可能であること。
 
     hooks.json のドット区切り参照と同じく、モジュール名は Python の import 文
     に現れないため、リネームやモジュール削除で静かに壊れる。
@@ -449,7 +472,7 @@ _RUBRIC_VERSION_ANY_RE = re.compile(r'(?:ルーブリック版: `|"rubric_versio
 
 
 def test_md_rubric_version_matches_audit_constant() -> None:
-    """ルーブリック版を書き写している md がすべて実装の定数と一致し、照合箇所の外にも食い違う版が無いこと。
+    """A13: ルーブリック版を書き写している md がすべて実装の定数と一致し、照合箇所の外にも食い違う版が無いこと。
 
     スコアはルーブリック版の中でのみ比較可能で、版が上がると過去のベースラインとは
     比較不能になる。実装側の定数と md の散文は別々に書かれるため、照合しないと
@@ -537,7 +560,7 @@ def _defined_callables(md_file: Path) -> frozenset[str]:
 
 
 def test_md_named_callables_are_defined() -> None:
-    """md が `name(...)` 形で名指しする関数が実装に存在すること。
+    """A14: md が `name(...)` 形で名指しする関数が実装に存在すること。
 
     存在しない関数の呼び出しを手順に書くと、記載どおり実行した時点で詰まる。
     静的 validator も既存のリンクチェッカも、md 本文が名指しする**シンボル**の
@@ -555,7 +578,7 @@ def test_md_named_callables_are_defined() -> None:
 
 
 def test_skill_asset_callables_apply_only_to_their_skill() -> None:
-    """スケルトンの関数名が、同じスキルの md でだけ定義済みになり、スキルの外の md では未定義のままであること。
+    """A15: スケルトンの関数名が、同じスキルの md でだけ定義済みになり、スキルの外の md では未定義のままであること。
 
     本体テストはコーパス経由でしか `_defined_callables` を実行しないため、範囲を全ての md に
     戻しても何も落ちない（範囲が広がると検出が緩むだけ）。範囲そのものを直接固定する。
@@ -575,7 +598,7 @@ def test_skill_asset_callables_apply_only_to_their_skill() -> None:
 
 
 def test_md_shell_helper_invocations_are_defined() -> None:
-    """bash フェンスが呼ぶ claq_* / collect_* ヘルパが実在すること。
+    """A16: bash フェンスが呼ぶ claq_* / collect_* ヘルパが実在すること。
 
     シェル関数名は Python の import に現れないため、リネームしても何も落ちず、
     実行時に exit 127（command not found）として初めて現れる。
@@ -590,7 +613,7 @@ def test_md_shell_helper_invocations_are_defined() -> None:
 
 
 def test_md_max_score_matches_real_audit() -> None:
-    """harness-tuner.md の baseline スキーマ例と、md が散文へ書き写した `max_score` が実装の実測値と一致すること。
+    """A17: harness-tuner.md の baseline スキーマ例と、md が散文へ書き写した `max_score` が実装の実測値と一致すること。
 
     この値はエージェントが「満点いくつの尺度か」を読み取る唯一の手がかりで、
     ずれると改善幅の見積もりが黙って狂う。実装側は check の points 合計なので、
