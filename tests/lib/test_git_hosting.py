@@ -1,3 +1,25 @@
+# デシジョンテーブル
+#
+# A. 関数: claq.lib.git_hosting._remote_host
+# | ID | URL の形                                   | 期待値           | 備考                                   |
+# |----|--------------------------------------------|------------------|----------------------------------------|
+# | A1 | scheme://[user@]host[:port]/path           | host（小文字）   | IPv6 リテラル `[::1]` も 1 ホスト       |
+# | A2 | scp 形式 [user@]host:path                  | host（小文字）   | scheme が無いので 2 本目のパターン      |
+# | A3 | ローカルパス・相対パス・空                 | ""               | どちらのパターンにも合わない           |
+#
+# B. 関数: claq.lib.git_hosting.detect_git_hosting_service
+# | ID | git 起動                  | returncode | ホスト部                  | 期待値         | 備考                                         |
+# |----|---------------------------|------------|---------------------------|----------------|----------------------------------------------|
+# | B1 | FileNotFoundError         | -          | -                         | None           | git が無い                                   |
+# | B2 | 他の OSError・TimeoutExpired | -       | -                         | 例外をそのまま | 既定値で続けない                             |
+# | B3 | 成功                      | 非 0       | -                         | None           | origin が無い                                |
+# | B4 | 成功                      | 0          | gitlab を含む             | "gitlab"       | リポジトリ名に github を含んでもホストで判定 |
+# | B5 | 成功                      | 0          | github を含む             | "github"       | リポジトリ名に gitlab を含んでもホストで判定 |
+# | B6 | 成功                      | 0          | どちらでもない・取れない  | None           | bitbucket・ローカルパス                      |
+# | B7 | 成功                      | 0          | -                         | cwd を `git -C` へ渡す |                                      |
+# | B8 | 実 git・LC_ALL=C          | 0          | 非 ASCII を含む URL       | 例外なしで判定 | run_text の UTF-8 デコード                    |
+# | B9 | -                         | -          | -                         | ソースに subprocess.run 直呼びが無い | run_text へ集約         |
+
 """Git hosting service ヘルパーのテスト。"""
 
 from __future__ import annotations
@@ -31,35 +53,52 @@ from ._support import _raise
         ("../relative/repo.git", ""),
         ("", ""),
     ],
+    ids=["A1-https", "A1-http", "A1-ssh-port", "A1-userinfo", "A1-ipv6", "A2-scp-user", "A2-scp-bare",
+         "A3-abs-path", "A3-rel-path", "A3-empty"],
 )
 def test_remote_host_is_extracted(url: str, expected: str) -> None:
-    """origin URL からホスト部だけを取り出す（URL 全体の部分一致をやめる）。"""
+    """A1, A2, A3: origin URL からホスト部だけを取り出し、取り出せない形は空文字にする。"""
     assert _remote_host(url) == expected
+
+
+def test_detect_git_hosting_service_without_git_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """B1: git が無ければ不明（None）を返す。"""
+    monkeypatch.setattr(git_hosting, "run_text", _raise(FileNotFoundError("git")))
+    assert detect_git_hosting_service(".") is None
+
+
+@pytest.mark.parametrize(
+    "error", [PermissionError("git"), subprocess.TimeoutExpired("git", 5)], ids=["B2-permission", "B2-timeout"]
+)
+def test_detect_git_hosting_service_propagates_other_failures(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """B2: 起動できない（git 不在以外）・時間切れは、既定値で続けずにそのまま伝える。"""
+    monkeypatch.setattr(git_hosting, "run_text", _raise(error))
+    with pytest.raises(type(error)):
+        detect_git_hosting_service(".")
 
 
 @pytest.mark.parametrize(
     ("stdout", "returncode", "expected"),
     [
-        ("git@github.com:owner/repo.git", 0, "github"),
-        ("https://github.com/owner/repo.git", 0, "github"),
+        ("", 1, None),
         ("git@gitlab.com:group/repo.git", 0, "gitlab"),
         ("https://gitlab.example.com/group/repo.git", 0, "gitlab"),
-        ("https://bitbucket.org/owner/repo.git", 0, None),  # 未対応は不明
-        ("", 1, None),  # origin が無い・git 失敗は不明
-        # リポジトリ名に他方の名前を含んでも誤判定しない（判定はホスト部だけ）
-        ("https://github.com/acme/gitlab-migration.git\n", 0, "github"),
         ("https://gitlab.com/acme/github-mirror.git\n", 0, "gitlab"),
-        # scp 形式の自前 GitLab（urlsplit だけで済ませると host が取れず既定へ落ちる）
-        ("git@gitlab.example.com:group/repo.git\n", 0, "gitlab"),
         ("ssh://git@gitlab.example.com:2222/group/repo.git\n", 0, "gitlab"),
-        # ホストを取り出せない形は不明（ローカルパスは hosting service ではない）
+        ("git@github.com:owner/repo.git", 0, "github"),
+        ("https://github.com/acme/gitlab-migration.git\n", 0, "github"),
+        ("https://bitbucket.org/owner/repo.git", 0, None),
         ("/srv/git/gitlab/repo.git\n", 0, None),
     ],
+    ids=["B3-git-failed", "B4-scp", "B4-https-self-hosted", "B4-repo-named-github", "B4-ssh-port",
+         "B5-scp", "B5-repo-named-gitlab", "B6-unsupported-host", "B6-local-path"],
 )
 def test_detect_git_hosting_service_infers_from_remote_host(
     monkeypatch: pytest.MonkeyPatch, stdout: str, returncode: int, expected: str | None
 ) -> None:
-    """`git remote get-url origin` の出力のホスト部から hosting service を推測する（推測できなければ None）。"""
+    """B3, B4, B5, B6: origin URL のホスト部だけで推測し、git 失敗・未対応ホスト・ホスト無しは None。"""
     monkeypatch.setattr(
         git_hosting, "run_text", lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, returncode, stdout, "")
     )
@@ -67,24 +106,8 @@ def test_detect_git_hosting_service_infers_from_remote_host(
     assert detect_git_hosting_service(".") == expected
 
 
-def test_detect_git_hosting_service_without_git_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
-    """git が無ければ不明（None）を返す。"""
-    monkeypatch.setattr(git_hosting, "run_text", _raise(FileNotFoundError("git")))
-    assert detect_git_hosting_service(".") is None
-
-
-@pytest.mark.parametrize("error", [PermissionError("git"), subprocess.TimeoutExpired("git", 5)])
-def test_detect_git_hosting_service_propagates_other_failures(
-    monkeypatch: pytest.MonkeyPatch, error: Exception
-) -> None:
-    """起動できない（git 不在以外）・時間切れは、既定値で続けずにそのまま伝える。"""
-    monkeypatch.setattr(git_hosting, "run_text", _raise(error))
-    with pytest.raises(type(error)):
-        detect_git_hosting_service(".")
-
-
 def test_detect_git_hosting_service_accepts_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """cwd を ``git -C`` へ渡して判定する。"""
+    """B7: cwd を ``git -C`` へ渡して判定する。"""
     captured: list[list[str]] = []
 
     def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -98,7 +121,7 @@ def test_detect_git_hosting_service_accepts_cwd(tmp_path: Path, monkeypatch: pyt
 
 
 def test_detect_git_hosting_service_survives_non_ascii_remote_url(tmp_path: Path) -> None:
-    """非 ASCII を含む origin URL でも例外を出さないこと。
+    """B8: 非 ASCII を含む origin URL でも例外を出さないこと。
 
     `text=True` に encoding 指定が無いと locale 依存のデコードになり、
     `LC_ALL=C`（preferred encoding = US-ASCII）環境で `UnicodeDecodeError` が
@@ -135,7 +158,7 @@ def test_detect_git_hosting_service_survives_non_ascii_remote_url(tmp_path: Path
 
 
 def test_detect_git_hosting_service_routes_through_run_text() -> None:
-    """`subprocess.run` 直呼びへ戻っていないこと。
+    """B9: `subprocess.run` 直呼びへ戻っていないこと。
 
     encoding 指定を集約した `run_text` を迂回する経路を残すと、
     「どちらが正しい呼び方か」が分岐して次の追加でまた迂回側が選ばれる。

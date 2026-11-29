@@ -1,3 +1,22 @@
+# デシジョンテーブル
+#
+# A. 関数: _iter_imports（本ファイルの収集器）
+# | ID | import 文の形                          | 期待値                   | 備考                 |
+# |----|----------------------------------------|--------------------------|----------------------|
+# | A1 | `import a.b.c`                         | トップレベル名 a を収集  |                      |
+# | A2 | `from a.b import c`                    | トップレベル名 a を収集  |                      |
+# | A3 | `from . import x` / `from ..y import z` | 収集しない              | level > 0 は自己参照 |
+# | A4 | 関数内・条件付きの import              | 収集する                 | ast.walk             |
+#
+# B. 軸: claq パッケージ全体の import 集合（ランタイム依存は標準ライブラリのみ）
+# | ID | 検査                                       | 期待値                                   | 備考                                     |
+# |----|--------------------------------------------|------------------------------------------|------------------------------------------|
+# | B1 | 走査対象のソースと収集結果                 | ソースがあり claq・pathlib を収集する    | 収集器の空振りで表明が空にならない       |
+# | B2 | 各 import のトップレベル名                 | すべて ALLOWED_TOP_LEVEL_MODULES に入る  | 違反はファイル:行: 名前で示す            |
+# | B3 | 許可集合と実際の import 集合               | 完全一致                                 | 使わなくなった名前を残さない             |
+# | B4 | 許可集合（claq 以外）と実行中の stdlib     | すべて実行中の stdlib にある             | 綴り誤り・上限側での削除（PEP 594）      |
+# | B5 | 許可集合と 3.12 より後に追加された名前     | 交わらない                               | 判定軸が下限 3.12 のままかを見張る対照   |
+
 """claq 本体がランタイムでサードパーティ依存を持たないことを機械的に保証するテスト。
 
 `src/claq/**/*.py` を `ast` で走査し、全 import 文のトップレベルモジュール名が
@@ -21,14 +40,6 @@
     1 行加える必要があり、そのレビュー時点で「3.12 に存在するか」を人間が確認する
     関門になる。許可集合としては ``sys.stdlib_module_names`` より狭いので、
     サードパーティ import の検出力は落ちない。
-
-デシジョンテーブル:
-  - `import a.b.c` → トップレベル名 `a` を収集
-  - `from a.b import c` → トップレベル名 `a` を収集
-  - `from . import x` / `from ..y import z`（`node.level > 0`） → 自己参照なので除外
-  - 関数内 import・条件付き import → `ast.walk` で収集対象に含める
-  - `ALLOWED_TOP_LEVEL_MODULES` に載る名前 → 許可
-  - それ以外 → 違反（ファイル名・行番号・モジュール名付きで失敗させる）
 """
 
 from __future__ import annotations
@@ -111,18 +122,36 @@ def _imported_top_level_modules() -> frozenset[str]:
     return frozenset(module for path in _iter_source_files() for module, _ in _iter_imports(path))
 
 
+def test_iter_imports_collects_absolute_top_level_names(tmp_path: Path) -> None:
+    """A1, A2, A3, A4: 絶対 import はトップレベル名を収集し、相対 import は除外し、関数内・条件付きも拾う。"""
+    source = tmp_path / "sample.py"
+    source.write_text(
+        "import a.b.c\n"
+        "from d.e import f\n"
+        "from . import x\n"
+        "from ..y import z\n"
+        "def g():\n"
+        "    import h\n"
+        "if True:\n"
+        "    from i import j\n",
+        encoding="utf-8",
+    )
+
+    assert _iter_imports(source) == [("a", 1), ("d", 2), ("h", 6), ("i", 8)]
+
+
 class TestRuntimeDependencies:
     """ランタイム依存ゼロ（標準ライブラリのみ）の静的ガード"""
 
     def test_sources_and_imports_are_collected(self) -> None:
-        """走査対象のソースが在り、import 収集が機能していること（0 件や収集器の不具合で表明が空振りしない）。"""
+        """B1: 走査対象のソースが在り、import 収集が機能していること（0 件や収集器の不具合で表明が空振りしない）。"""
         assert _iter_source_files(), f"claq のソースが見つかりません: {PACKAGE_ROOT}"
         collected = _imported_top_level_modules()
         assert "claq" in collected
         assert "pathlib" in collected
 
     def test_no_third_party_runtime_imports(self) -> None:
-        """claq パッケージが許可集合の外を import しないこと。"""
+        """B2: claq パッケージが許可集合の外を import しないこと。"""
         violations: list[str] = []
         for source_file in _iter_source_files():
             for module, lineno in _iter_imports(source_file):
@@ -137,7 +166,7 @@ class TestRuntimeDependencies:
         )
 
     def test_allowlist_has_no_unused_entry(self) -> None:
-        """許可集合が実際の import 集合と完全一致すること。
+        """B3: 許可集合が実際の import 集合と完全一致すること。
 
         許可集合が実態より広いと、そのぶん「何を import してよいか」の宣言が
         緩み、最終的に `sys.stdlib_module_names` 丸ごとを許可するのと同じ
@@ -146,7 +175,7 @@ class TestRuntimeDependencies:
         assert ALLOWED_TOP_LEVEL_MODULES == _imported_top_level_modules()
 
     def test_allowlist_entries_exist_in_running_stdlib(self) -> None:
-        """許可集合の各名前が実行中インタプリタの標準ライブラリにも在ること。
+        """B4: 許可集合の各名前が実行中インタプリタの標準ライブラリにも在ること。
 
         綴り誤りと、下限より後のバージョンで**削除**された名前（PEP 594 で
         3.13 が落とした `cgi` 等）を検出する。3.12 に在ることの確認は追加時の
@@ -156,7 +185,7 @@ class TestRuntimeDependencies:
         assert not missing, f"実行中 Python の標準ライブラリに存在しない許可名: {missing}"
 
     def test_allowlist_excludes_stdlib_added_after_minimum(self) -> None:
-        """下限より後に標準ライブラリ入りした名前を許可しないこと。
+        """B5: 下限より後に標準ライブラリ入りした名前を許可しないこと。
 
         許可集合を実行中インタプリタから作るとこれらが素通りする。
         ここが赤くなるのは許可集合の基準が実行中バージョンへ戻った

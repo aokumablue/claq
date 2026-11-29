@@ -1,3 +1,45 @@
+# デシジョンテーブル
+#
+# A. 関数: claq.lib.redaction.redact
+# | ID | 入力                                                       | 期待値                       | 備考                                         |
+# |----|------------------------------------------------------------|------------------------------|----------------------------------------------|
+# | A1 | _PATTERNS のどれかに一致する秘密・PII                      | [REDACTED] が入り原文が残らない | ベンダ prefix 単体の検体は F1               |
+# | A2 | 通常文・パス・短い hex・大文字/混在 hash・コード・空       | 変更しない                   | base64_long の先読みが純 hex を除外          |
+# | A3 | 区切りの後ろに秘密が 1 つ                                  | 一致部分だけを置換           | JWT の lookbehind・email local part 上限内   |
+# | A4 | 秘密が複数混在                                             | すべて置換                   | _apply が全パターンを順に適用                |
+# | A5 | redact 済みの文                                            | 2 回目も同じ結果（冪等）     |                                              |
+#
+# B. 関数: claq.lib.redaction.redact_knowledge_text
+# | ID | 入力                                     | 期待値                     | 備考                                       |
+# |----|------------------------------------------|----------------------------|--------------------------------------------|
+# | B1 | 既知 prefix・キーワード系・email         | 置換する                   | 通常版と同じパターン                       |
+# | B2 | キー名を伴わない 32 桁 hex・40 字 base64 | 変更しない                 | hex_secret / base64_long を除外            |
+#
+# C. 軸: password_assign の形（redact と redact_knowledge_text の両方）
+# | ID | 代入の形                                                          | 期待値   | 備考                                   |
+# |----|-------------------------------------------------------------------|----------|----------------------------------------|
+# | C1 | 引用符付きキー・接続語・接頭辞・エスケープ済み JSON・添字代入     | 値を置換 |                                        |
+# | C2 | 識別子の一部に語を含む・値が式/参照/比較・値が 8 文字未満         | 変更しない | `passwordless:` 等を伏せない         |
+#
+# D. 軸: redact の走査コスト（SessionEnd の 10 秒予算）
+# | ID | 入力                                           | 期待値     | 備考                               |
+# |----|------------------------------------------------|------------|------------------------------------|
+# | D1 | 1MiB の worst-case 反復（eyJ・email・接続語…） | 2 秒未満   | 二次オーダーへの回帰を検知         |
+# | D2 | キー語 1 個 + `=` の無い 1MiB の空白・引用符   | 2 秒未満   | 添字代入の `]` と空白の量指定子    |
+#
+# E. 軸: email パターンの local part 上限（RFC 5321）
+# | ID | local part の長さ | 期待値     | 備考             |
+# |----|-------------------|------------|------------------|
+# | E1 | 64                | 一致する   | 上限ちょうど     |
+# | E2 | 65                | 一致しない | 配送不能な長さ   |
+#
+# F. 軸: redaction と commit_quality_scanner のベンダ prefix 同期
+# | ID | 入力                            | 期待値                            | 備考                               |
+# |----|---------------------------------|-----------------------------------|------------------------------------|
+# | F1 | 各ベンダの秘密の検体            | redact は全体を置換・scanner も検出 | 振る舞いで比較（綴りの差を無視） |
+# | F2 | base64url 文字に続く `eyJ`      | どちらも一致しない                | JWT の lookbehind が同じ           |
+# | F3 | 1MiB の `eyJ` 反復（scanner 側） | 2 秒未満                          | scanner 側 JWT も線形              |
+
 """redaction.py のユニットテスト"""
 
 import re
@@ -32,7 +74,7 @@ class TestRedact:
         ],
     )
     def test_secret_is_masked(self, text: str) -> None:
-        """シークレット・PII を含むテキストは [REDACTED] が入り、元の文字列が残らない。"""
+        """A1: シークレット・PII を含むテキストは [REDACTED] が入り、元の文字列が残らない。"""
         result = redact(text)
 
         assert _PLACEHOLDER in result
@@ -53,7 +95,7 @@ class TestRedact:
         ],
     )
     def test_ordinary_text_is_unchanged(self, text: str) -> None:
-        """通常テキスト・パス・短い hex・大文字の hash・コードは変更されない。"""
+        """A2: 通常テキスト・パス・短い hex・大文字の hash・コードは変更されない。"""
         assert redact(text) == text
 
     @pytest.mark.parametrize(
@@ -70,16 +112,16 @@ class TestRedact:
         ],
     )
     def test_exact_output(self, text: str, expected: str) -> None:
-        """一致した部分だけが [REDACTED] に置き換わる。"""
+        """A3: 一致した部分だけが [REDACTED] に置き換わる。"""
         assert redact(text) == expected
 
     def test_multiple_secrets_in_one_text(self) -> None:
-        """複数シークレットが混在するテキストを全てマスクする"""
+        """A4: 複数シークレットが混在するテキストを全てマスクする。"""
         text = "email=admin@example.com apikey=" + "sk-" + "abcdefghijklmnopqrstuvwxyz1234567890ABCD" + " server=10.0.0.1"
         assert redact(text).count(_PLACEHOLDER) >= 3
 
     def test_idempotent(self) -> None:
-        """2 回適用しても結果が変わらない"""
+        """A5: 2 回適用しても結果が変わらない。"""
         once = redact("password" + "=secret123 user@example.com")
         assert redact(once) == once
 
@@ -96,7 +138,7 @@ class TestRedactKnowledgeText:
         ],
     )
     def test_known_prefix_secrets_still_redacted(self, text: str, leaked: str) -> None:
-        """既知プレフィックス・キーワード系は通常版と同様にマスクされる。"""
+        """B1: 既知プレフィックス・キーワード系は通常版と同様にマスクされる。"""
         result = redact_knowledge_text(text)
 
         assert _PLACEHOLDER in result
@@ -114,7 +156,7 @@ class TestRedactKnowledgeText:
         ],
     )
     def test_entropy_strings_are_kept(self, text: str) -> None:
-        """キー名を伴わない 32 桁以上の hex・40 文字超の base64 は knowledge 用途では保持する。"""
+        """B2: キー名を伴わない 32 桁以上の hex・40 文字超の base64 は knowledge 用途では保持する。"""
         assert redact_knowledge_text(text) == text
 
 
@@ -218,7 +260,7 @@ class TestCredentialAssignmentShapes:
     def test_value_is_masked(
         self, fn: Callable[[str], str], label: str, key: str, sep: str, quote_key: str, quote_value: str
     ) -> None:
-        """キー直後が引用符・`_KEY` 等の接続語でも、値はマスクされる。"""
+        """C1: キー直後が引用符・`_KEY` 等の接続語でも、値はマスクされる。"""
         text = _kv(key, sep, _ASSIGN_VALUE, quote_key=quote_key, quote_value=quote_value)
         result = fn(f"cfg {text} end")
         assert _ASSIGN_VALUE not in result, label
@@ -227,7 +269,7 @@ class TestCredentialAssignmentShapes:
     @pytest.mark.parametrize("fn", [redact, redact_knowledge_text])
     @pytest.mark.parametrize("text", _NOT_A_SECRET_ASSIGNMENTS)
     def test_identifier_containing_credential_word_is_kept(self, fn: Callable[[str], str], text: str) -> None:
-        """credential 語を識別子の一部に含むだけの代入や、8 文字未満の値は伏せない。"""
+        """C2: credential 語を識別子の一部に含むだけの代入や、8 文字未満の値は伏せない。"""
         assert fn(text) == text
 
 
@@ -298,7 +340,7 @@ class TestRedactScanCost:
 
     @pytest.mark.parametrize(("name", "unit"), _WORST_CASE_UNITS)
     def test_one_mib_worst_case_fits_in_budget(self, name: str, unit: str) -> None:
-        """1MiB の worst-case 入力を SessionEnd 予算内で処理し切ること。"""
+        """D1: 1MiB の worst-case 入力を SessionEnd 予算内で処理し切ること。"""
         elapsed = _timed(_repeat_to(unit, _ONE_MIB))
 
         assert elapsed < _SINGLE_CALL_LIMIT_SECONDS, (
@@ -309,7 +351,7 @@ class TestRedactScanCost:
 
     @pytest.mark.parametrize("filler", [" ", "\t", "\u3000", '"', "]", '"]'])
     def test_one_mib_after_a_single_key_fits_in_budget(self, filler: str) -> None:
-        """キー語 1 個の後ろに 1MiB の空白・引用符・`]` が続き `=` が無くても予算内で終わること。
+        """D2: キー語 1 個の後ろに 1MiB の空白・引用符・`]` が続き `=` が無くても予算内で終わること。
 
         添字代入の `]` と空白は、キー語の直後で 1 回ずつ読む。連なりに量指定子が重なると
         `=` の無い 1 個のキー語から二次オーダーで走査する。
@@ -340,13 +382,13 @@ class TestEmailLocalPartBound:
     @pytest.mark.parametrize(
         ("local_length", "matches"),
         [
-            pytest.param(64, True, id="at-bound"),
+            pytest.param(64, True, id="E1-at-bound"),
             # 配送不能な長さ。意図した絞り込み
-            pytest.param(65, False, id="over-bound"),
+            pytest.param(65, False, id="E2-over-bound"),
         ],
     )
     def test_local_part_length_bound(self, local_length: int, matches: bool) -> None:
-        """64 文字ちょうどの local part は一致し、65 文字は一致しない。"""
+        """E1, E2: 64 文字ちょうどの local part は一致し、65 文字は一致しない。"""
         assert (_email_pattern().search("a" * local_length + "@example.com") is not None) is matches
 
 
@@ -403,12 +445,12 @@ class TestVendorPatternSync:
 
     @pytest.mark.parametrize(("label", "sample"), _VENDOR_SAMPLES)
     def test_both_sides_catch_vendor_secret(self, label: str, sample: str) -> None:
-        """redaction 側は検体全体を [REDACTED] に置き換え、scanner 側も同じ検体を検出すること。"""
+        """F1: redaction 側は検体全体を [REDACTED] に置き換え、scanner 側も同じ検体を検出すること。"""
         assert redact(sample) == _PLACEHOLDER, f"[{label}] redaction が検体をマスクしていない"
         assert _scanner_detects(sample), f"[{label}] scanner が検体を検出していない"
 
     def test_jwt_narrowing_is_synchronized(self) -> None:
-        """base64url 文字へ続く `eyJ` は両モジュールとも一致しない（JWT の lookbehind による絞り込みが同じ）。
+        """F2: base64url 文字へ続く `eyJ` は両モジュールとも一致しない（JWT の lookbehind による絞り込みが同じ）。
 
         二次オーダーを断つための lookbehind の代償で、JWT はトークンであり実物は区切りの直後に
         現れるため意図した絞り込み。片方だけが `eyJ` の直前に base64url 文字を許すと、
@@ -420,7 +462,7 @@ class TestVendorPatternSync:
         assert not _scanner_detects(glued)
 
     def test_scanner_jwt_is_also_linear(self) -> None:
-        """スキャナ側 JWT も同じ worst-case 入力（`eyJ` の反復）で線形に留まること。"""
+        """F3: スキャナ側 JWT も同じ worst-case 入力（`eyJ` の反復）で線形に留まること。"""
         jwt_patterns = [pattern for pattern, label in commit_quality_scanner._SECRET_PATTERNS if label == "JWT"]
         assert len(jwt_patterns) == 1
         compiled = re.compile(jwt_patterns[0])
