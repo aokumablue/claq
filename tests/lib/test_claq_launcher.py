@@ -1,3 +1,58 @@
+# デシジョンテーブル
+#
+# A. 関数: claq.launcher.build_env
+# | ID | CLAUDE_PLUGIN_ROOT | PYTHONPATH | PATH   | 期待値                                           | 備考                                   |
+# |----|--------------------|------------|--------|--------------------------------------------------|----------------------------------------|
+# | A1 | 未設定             | 未設定     | 設定   | CLAUDE_PLUGIN_ROOT=PLUGIN_ROOT・PYTHONPATH=src   | setdefault                             |
+# | A2 | 設定               | 未設定     | 設定   | CLAUDE_PLUGIN_ROOT を保つ                        |                                        |
+# | A3 | 未設定             | 設定       | 設定   | PYTHONPATH=src + 既存                            |                                        |
+# | A4 | 未設定             | 未設定     | 未設定 | PATH を足さない                                  | .venv を見ず VIRTUAL_ENV も付けない     |
+#
+# B. 関数: claq.launcher.force_utf8_streams
+# | ID | reconfigure         | 期待値                                                  | 備考                               |
+# |----|---------------------|---------------------------------------------------------|------------------------------------|
+# | B1 | 成功                | stdout を utf-8/replace、stderr を utf-8/backslashreplace | stderr の不正 UTF-8 を ? に潰さない |
+# | B2 | OSError・ValueError | 握って次のストリームへ進む                              |                                    |
+# | B3 | 持たない            | 何もしない                                              | テストの差し替え                   |
+#
+# C. 関数: claq.launcher._python_is_unsupported
+# | ID | sys.version_info | 期待値                                                        | 備考                         |
+# |----|------------------|---------------------------------------------------------------|------------------------------|
+# | C1 | 3.12 以上        | False・何も書かない                                           |                              |
+# | C2 | 3.12 未満        | True・実インタプリタと版の 1 行 + claqProtectionDisabled JSON | fail-open を見落とさせない   |
+#
+# D. 関数: claq.launcher._run_module_in_process
+# | ID | runpy の結果          | 対象         | 期待値                                   | 備考                                |
+# |----|-----------------------|--------------|------------------------------------------|-------------------------------------|
+# | D1 | 正常終了              | 任意         | 0                                        | sys.argv を [target, *args] にする  |
+# | D2 | SystemExit(None / 0)  | 任意         | 0                                        |                                     |
+# | D3 | SystemExit(int)       | 任意         | その int                                 |                                     |
+# | D4 | SystemExit(文字列)    | 任意         | 1・stderr に文字列                       |                                     |
+# | D5 | 例外                  | 保護フック外 | 1・stderr に ERROR                       |                                     |
+# | D6 | 例外                  | 保護フック   | 1・ERROR + claqProtectionDisabled JSON   | 保護の喪失を見えるようにする        |
+#
+# E. 関数: claq.launcher.main
+# | ID | Python    | 引数                 | detach    | 期待値                                         | 備考                                     |
+# |----|-----------|----------------------|-----------|------------------------------------------------|------------------------------------------|
+# | E1 | 3.12 未満 | 任意                 | -         | 0・対象を実行しない・stdout を汚さない         | fail-open                                |
+# | E2 | 3.12 以上 | 対象あり             | -         | src が sys.path に無ければ先頭へ足す           |                                          |
+# | E3 | 3.12 以上 | 無し・`--bg` だけ    | -         | 1・usage                                       |                                          |
+# | E4 | 3.12 以上 | 対象 [args]          | -         | write_env_pointer の後にインプロセス実行       | ADR plugin-root-resolution: 全 hook 起動で更新 |
+# | E5 | 3.12 以上 | `--bg` 対象 [args]   | 受付      | `python -m` で detach・stdin を渡し 0          |                                          |
+# | E6 | 3.12 以上 | `--bg` 対象 [args]   | OSError   | 1・stderr にエラー                             | exit code は子の起動を受け付けたか       |
+# | E7 | -         | `__main__` として引数なし | -    | SystemExit(1)                                  |                                          |
+#
+# F. 軸: 非 UTF-8 ロケールの実プロセス
+# | ID | 経路         | 期待値                                       | 備考                                |
+# |----|--------------|----------------------------------------------|-------------------------------------|
+# | F1 | インプロセス | 非 ASCII の注入が壊れず exit 0               | force_utf8_streams                  |
+# | F2 | `--bg` の子  | bg ログに UnicodeEncodeError が出ない        | build_env の PYTHONIOENCODING       |
+#
+# G. 軸: PROTECTION_HOOKS と hooks.json の同期
+# | ID | 対象                                | 期待値 | 備考 |
+# |----|-------------------------------------|--------|------|
+# | G1 | hooks.json の PreToolUse のモジュール | PROTECTION_HOOKS と一致 |  |
+
 """launcher モジュール（インプロセス実行版）のテスト。"""
 
 from __future__ import annotations
@@ -74,12 +129,12 @@ def _run_launcher(home: Path, *args: str, stdin: str) -> subprocess.CompletedPro
         ("/usr/local/bin", None, "/already/set"),
         (None, None, None),
     ],
-    ids=["defaults", "appends-existing-pythonpath", "keeps-existing-plugin-root", "without-path"],
+    ids=["A1-defaults", "A3-appends-existing-pythonpath", "A2-keeps-existing-plugin-root", "A4-without-path"],
 )
 def test_build_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str | None, pythonpath: str | None, plugin_root: str | None
 ) -> None:
-    """build_env は repo-local .venv を見ず、PYTHONPATH・CLAUDE_PLUGIN_ROOT・PYTHONIOENCODING だけを整える。
+    """A1, A2, A3, A4: build_env は repo-local .venv を見ず、PYTHONPATH・CLAUDE_PLUGIN_ROOT・PYTHONIOENCODING だけを整える。
 
     PYTHONIOENCODING は detach 子（`-m <module>` 起動で force_utf8_streams を通らない）の日本語警告を
     非 UTF-8 ロケールの bg ログで壊さないため。errors を ``strict`` にするとサロゲートで子だけが落ちる。
@@ -104,21 +159,69 @@ def test_build_env(
     assert env["PYTHONIOENCODING"] == "utf-8:replace"
 
 
+class TestForceUtf8Streams:
+    """`force_utf8_streams`（出力エンコーディングの固定）のテスト。
+
+    stdout がパイプかつ UTF-8 モード無効のとき、Python はロケール由来のエンコーディングを使う
+    （Windows の既定コードページ、`LC_ALL=C` の Linux では ASCII）。その状態で日本語を書くと
+    UnicodeEncodeError になり、フックは注入も deny もできないまま exit 1 で落ちる。
+    """
+
+    @pytest.mark.parametrize("error", [None, OSError("bad fd"), ValueError("detached")], ids=["B1-ok", "B2-oserror", "B2-valueerror"])
+    def test_reconfigures_both_streams_to_utf8(self, monkeypatch: pytest.MonkeyPatch, error: Exception | None) -> None:
+        """B1, B2: stdout は host が読むデータなので `replace`、stderr は既定の `backslashreplace` で UTF-8 にする。
+
+        stderr を `replace` にすると surrogateescape 由来の不正 UTF-8 ファイル名が ``\\udcXX`` から `?` に落ち、
+        診断情報が消える。reconfigure 自体が失敗してもフック本来の処理を止めず、もう一方の設定へ進む。
+        """
+        calls: list[tuple[str, dict]] = []
+
+        class _Stream:
+            """reconfigure の引数を記録し、``error`` があれば送出するストリーム。"""
+
+            def __init__(self, name: str) -> None:
+                """記録に使うストリーム名を持つ。"""
+                self._name = name
+
+            def reconfigure(self, **kwargs: object) -> None:
+                """引数を記録する。"""
+                calls.append((self._name, dict(kwargs)))
+                if error is not None:
+                    raise error
+
+        monkeypatch.setattr(launcher.sys, "stdout", _Stream("stdout"))
+        monkeypatch.setattr(launcher.sys, "stderr", _Stream("stderr"))
+
+        launcher.force_utf8_streams()
+
+        assert calls == [
+            ("stdout", {"encoding": "utf-8", "errors": "replace"}),
+            ("stderr", {"encoding": "utf-8", "errors": "backslashreplace"}),
+        ]
+
+    def test_stream_without_reconfigure_is_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """B3: `reconfigure` を持たないストリーム（テストの差し替え等）でも落ちないこと。"""
+        monkeypatch.setattr(launcher.sys, "stdout", object())
+        monkeypatch.setattr(launcher.sys, "stderr", object())
+
+        launcher.force_utf8_streams()
+
+
 class TestPythonIsUnsupported:
     """Python 3.12 未満の fail-open 判定。"""
 
     def test_supported_on_312(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-        """3.12.0 なら何も書かず False を返す。"""
+        """C1: 3.12.0 なら何も書かず False を返す。"""
         monkeypatch.setattr(launcher.sys, "version_info", (3, 12, 0))
 
         assert launcher._python_is_unsupported() is False
         assert capsys.readouterr().err == ""
 
-    @pytest.mark.parametrize("version", [(3, 9, 6), (3, 11, 9)])
+    @pytest.mark.parametrize("version", [(3, 9, 6), (3, 11, 9)], ids=["C2-3.9", "C2-3.11"])
     def test_unsupported_on_old_python_and_writes_stderr(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], version: tuple[int, int, int]
     ) -> None:
-        """3.12 未満なら stderr に実際に動いたインタプリタとその版、構造化 JSON を書いて True を返す。
+        """C2: 3.12 未満なら stderr に実際に動いたインタプリタとその版、構造化 JSON を書いて True を返す。
 
         wrapper は CLAQ_PYTHON も採るため、`python3` と決め打ちで書くと CLAQ_PYTHON が古いときに
         直す対象を取り違える。
@@ -151,7 +254,7 @@ class TestPythonIsUnsupported:
         (SystemExit("bad"), 1, "bad\n"),
         (RuntimeError("boom"), 1, "ERROR: target: boom\n"),
     ],
-    ids=["normal-completion", "exit-0", "exit-none", "exit-2", "exit-message", "unexpected-exception"],
+    ids=["D1-normal-completion", "D2-exit-0", "D2-exit-none", "D3-exit-2", "D4-exit-message", "D5-unexpected-exception"],
 )
 def test_run_module_in_process(
     monkeypatch: pytest.MonkeyPatch,
@@ -160,7 +263,7 @@ def test_run_module_in_process(
     expected_code: int,
     expected_err: str,
 ) -> None:
-    """sys.argv を target と引数へ差し替えて __main__ として runpy し、終了の仕方を終了コードへ変換する。"""
+    """D1, D2, D3, D4, D5: sys.argv を target と引数へ差し替えて __main__ として runpy し、終了の仕方を終了コードへ変換する。"""
     monkeypatch.setattr(sys, "argv", ["placeholder"])
     calls: list[tuple[object, ...]] = []
 
@@ -180,7 +283,7 @@ def test_run_module_in_process(
 def test_protection_hook_exception_marks_protection_disabled(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """保護フックが例外で落ちたときだけ claqProtectionDisabled の印を出す（保護の喪失を見えるようにする）。"""
+    """D6: 保護フックが例外で落ちたときだけ claqProtectionDisabled の印を出す（保護の喪失を見えるようにする）。"""
     target = "claq.hooks.config_protection"
 
     def fake_run_module(*_args: object, **_kwargs: object) -> None:
@@ -219,69 +322,11 @@ class TestMain:
         monkeypatch.setattr(launcher, "build_env", lambda: {})
         return captured
 
-    @pytest.mark.parametrize("argv", [[], ["--bg"]], ids=["no-args", "bg-without-target"])
-    def test_missing_target_prints_usage(self, capsys: pytest.CaptureFixture[str], argv: list[str]) -> None:
-        """ターゲットが無ければ usage を出して 1。"""
-        assert launcher.main(argv) == 1
-        assert "Usage: runtime/claq-hook" in capsys.readouterr().err
-
-    def test_normal_invocation_runs_in_process(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """通常起動はターゲットと引数をインプロセス実行する。"""
-        captured = _stub_run_in_process(monkeypatch)
-
-        assert launcher.main(["claq.hooks.config_protection", "extra"]) == 0
-        assert captured == {"target": "claq.hooks.config_protection", "args": ["extra"]}
-
-    @pytest.mark.parametrize(
-        ("target", "args"),
-        [("claq.hooks.config_protection", ["a", "b"]), ("claq.mem.cli", [])],
-        ids=["with-args", "without-args"],
-    )
-    def test_bg_detaches_module_invocation(self, monkeypatch: pytest.MonkeyPatch, target: str, args: list[str]) -> None:
-        """--bg は host に関わらずインプロセス実行せず ``python -m`` で detach し、stdin を渡して 0 を返す。"""
-        captured = self._stub_detach(monkeypatch, accepted=True)
-        in_process = _stub_run_in_process(monkeypatch)
-
-        assert launcher.main(["--bg", target, *args]) == 0
-        assert in_process == {}
-        assert captured == {"cmd": [sys.executable, "-m", target, *args], "raw": "{}"}
-
-    def test_bg_detach_failure_returns_nonzero(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """detach の受付失敗は非 0 を返し、stderr にエラーを書く。
-
-        docs/adr/hook-failure-direction.md は親の exit code を「子の起動を受け付けたか」と定義する。
-        受付に失敗したのに 0 を返すと、呼び出し側は起動されていない処理を受付成功と誤認する。
-        """
-        self._stub_detach(monkeypatch, accepted=False)
-
-        assert launcher.main(["--bg", "claq.mem.cli", "handoff"]) == 1
-        assert capsys.readouterr().err == "[Hook] Error detaching claq.mem.cli: no log dir\n"
-
-    def test_inserts_src_dir_when_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """src ディレクトリが sys.path に無ければ挿入する。"""
-        src = str(launcher.PLUGIN_ROOT / "src")
-        monkeypatch.setattr(sys, "path", [p for p in sys.path if p != src])
-        _stub_run_in_process(monkeypatch)
-
-        assert launcher.main(["some.target"]) == 0
-        assert src in sys.path
-
-    def test_entrypoint_returns_usage_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """``python3 -m claq.launcher`` 相当は引数なしで usage 終了する。"""
-        monkeypatch.setattr(sys, "argv", ["launcher.py"])
-
-        with pytest.raises(SystemExit) as excinfo:
-            runpy.run_module("claq.launcher", run_name="__main__")
-
-        assert excinfo.value.code == 1
-
-    @pytest.mark.parametrize("version", [(3, 9, 6), (3, 11, 9)])
+    @pytest.mark.parametrize("version", [(3, 9, 6), (3, 11, 9)], ids=["E1-3.9", "E1-3.11"])
     def test_old_python_returns_zero_without_running(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], version: tuple[int, int, int]
     ) -> None:
-        """3.12 未満ではターゲットを実行せず、stdout を汚さず 0 を返す。"""
+        """E1: 3.12 未満ではターゲットを実行せず、stdout を汚さず 0 を返す。"""
         monkeypatch.setattr(launcher.sys, "version_info", version)
         in_process = _stub_run_in_process(monkeypatch)
 
@@ -292,57 +337,70 @@ class TestMain:
         assert "3.12" in captured.err
         assert ".".join(str(part) for part in version) in captured.err
 
+    def test_inserts_src_dir_when_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """E2: src ディレクトリが sys.path に無ければ先頭へ挿入する。"""
+        src = str(launcher.PLUGIN_ROOT / "src")
+        monkeypatch.setattr(sys, "path", [p for p in sys.path if p != src])
+        _stub_run_in_process(monkeypatch)
 
-class TestForceUtf8Streams:
-    """`force_utf8_streams`（出力エンコーディングの固定）のテスト。
+        assert launcher.main(["some.target"]) == 0
+        assert sys.path[0] == src
 
-    stdout がパイプかつ UTF-8 モード無効のとき、Python はロケール由来のエンコーディングを使う
-    （Windows の既定コードページ、`LC_ALL=C` の Linux では ASCII）。その状態で日本語を書くと
-    UnicodeEncodeError になり、フックは注入も deny もできないまま exit 1 で落ちる。
-    """
+    @pytest.mark.parametrize("argv", [[], ["--bg"]], ids=["E3-no-args", "E3-bg-without-target"])
+    def test_missing_target_prints_usage(self, capsys: pytest.CaptureFixture[str], argv: list[str]) -> None:
+        """E3: ターゲットが無ければ usage を出して 1。"""
+        assert launcher.main(argv) == 1
+        assert "Usage: runtime/claq-hook" in capsys.readouterr().err
 
-    @pytest.mark.parametrize("error", [None, OSError("bad fd"), ValueError("detached")], ids=["ok", "oserror", "valueerror"])
-    def test_reconfigures_both_streams_to_utf8(self, monkeypatch: pytest.MonkeyPatch, error: Exception | None) -> None:
-        """stdout は host が読むデータなので `replace`、stderr は既定の `backslashreplace` で UTF-8 にする。
+    def test_normal_invocation_runs_in_process(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """E4: 通常起動は env.sh ポインタを更新してから、ターゲットと引数をインプロセス実行する。"""
+        order: list[str] = []
+        monkeypatch.setattr("claq.lib.env_pointer.write_env_pointer", lambda: order.append("pointer"))
+        monkeypatch.setattr(launcher, "_run_module_in_process", lambda target, args: order.append(f"{target}{args}") or 0)
 
-        stderr を `replace` にすると surrogateescape 由来の不正 UTF-8 ファイル名が ``\\udcXX`` から `?` に落ち、
-        診断情報が消える。reconfigure 自体が失敗してもフック本来の処理を止めず、もう一方の設定へ進む。
+        assert launcher.main(["claq.hooks.config_protection", "extra"]) == 0
+        assert order == ["pointer", "claq.hooks.config_protection['extra']"]
+
+    @pytest.mark.parametrize(
+        ("target", "args"),
+        [("claq.hooks.config_protection", ["a", "b"]), ("claq.mem.cli", [])],
+        ids=["E5-with-args", "E5-without-args"],
+    )
+    def test_bg_detaches_module_invocation(self, monkeypatch: pytest.MonkeyPatch, target: str, args: list[str]) -> None:
+        """E5: --bg は host に関わらずインプロセス実行せず ``python -m`` で detach し、stdin を渡して 0 を返す。"""
+        captured = self._stub_detach(monkeypatch, accepted=True)
+        in_process = _stub_run_in_process(monkeypatch)
+
+        assert launcher.main(["--bg", target, *args]) == 0
+        assert in_process == {}
+        assert captured == {"cmd": [sys.executable, "-m", target, *args], "raw": "{}"}
+
+    def test_bg_detach_failure_returns_nonzero(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """E6: detach の受付失敗は非 0 を返し、stderr にエラーを書く。
+
+        docs/adr/hook-failure-direction.md は親の exit code を「子の起動を受け付けたか」と定義する。
+        受付に失敗したのに 0 を返すと、呼び出し側は起動されていない処理を受付成功と誤認する。
         """
-        calls: list[tuple[str, dict]] = []
+        self._stub_detach(monkeypatch, accepted=False)
 
-        class _Stream:
-            """reconfigure の引数を記録し、``error`` があれば送出するストリーム。"""
+        assert launcher.main(["--bg", "claq.mem.cli", "handoff"]) == 1
+        assert capsys.readouterr().err == "[Hook] Error detaching claq.mem.cli: no log dir\n"
 
-            def __init__(self, name: str) -> None:
-                """記録に使うストリーム名を持つ。"""
-                self._name = name
+    def test_entrypoint_returns_usage_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """E7: ``python3 -m claq.launcher`` 相当は引数なしで usage 終了する。"""
+        monkeypatch.setattr(sys, "argv", ["launcher.py"])
 
-            def reconfigure(self, **kwargs: object) -> None:
-                """引数を記録する。"""
-                calls.append((self._name, dict(kwargs)))
-                if error is not None:
-                    raise error
+        with pytest.raises(SystemExit) as excinfo:
+            runpy.run_module("claq.launcher", run_name="__main__")
 
-        monkeypatch.setattr(launcher.sys, "stdout", _Stream("stdout"))
-        monkeypatch.setattr(launcher.sys, "stderr", _Stream("stderr"))
+        assert excinfo.value.code == 1
 
-        launcher.force_utf8_streams()
-
-        assert calls == [
-            ("stdout", {"encoding": "utf-8", "errors": "replace"}),
-            ("stderr", {"encoding": "utf-8", "errors": "backslashreplace"}),
-        ]
-
-    def test_stream_without_reconfigure_is_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """`reconfigure` を持たないストリーム（テストの差し替え等）でも落ちないこと。"""
-        monkeypatch.setattr(launcher.sys, "stdout", object())
-        monkeypatch.setattr(launcher.sys, "stderr", object())
-
-        launcher.force_utf8_streams()
 
 
 def test_non_ascii_output_survives_a_non_utf8_locale(tmp_path: Path) -> None:
-    """UTF-8 でないロケールでも、非 ASCII を含む注入が壊れず exit 0 で返ること（本プロセスの stdout は UTF-8 なので実プロセスで見る）。"""
+    """F1: UTF-8 でないロケールでも、非 ASCII を含む注入が壊れず exit 0 で返ること（本プロセスの stdout は UTF-8 なので実プロセスで見る）。"""
     _seed(tmp_path, key="k", title="検査 ✓ の知識", body="b")
 
     result = _run_launcher(
@@ -354,7 +412,7 @@ def test_non_ascii_output_survives_a_non_utf8_locale(tmp_path: Path) -> None:
 
 
 def test_background_child_writes_non_ascii_log_under_non_utf8_locale(tmp_path: Path) -> None:
-    """非 UTF-8 ロケールでも、detach 子の日本語ログが壊れず書けること。
+    """F2: 非 UTF-8 ロケールでも、detach 子の日本語ログが壊れず書けること。
 
     `--bg` 経路は実プロセスでしか再現しない。壊れた handoff payload を渡して
     子に警告を書かせ、bg ログに UnicodeEncodeError が出ないことを見る。
@@ -376,7 +434,7 @@ def test_background_child_writes_non_ascii_log_under_non_utf8_locale(tmp_path: P
 
 
 def test_protection_hooks_match_hooks_json_pre_tool_use_entries() -> None:
-    """`PROTECTION_HOOKS` が hooks.json の PreToolUse エントリが起動するモジュールと一致すること。"""
+    """G1: `PROTECTION_HOOKS` が hooks.json の PreToolUse エントリが起動するモジュールと一致すること。"""
     hooks = json.loads((launcher.PLUGIN_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
     modules = {hook["command"].split()[-1] for entry in hooks["PreToolUse"] for hook in entry["hooks"]}
 

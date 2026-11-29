@@ -1,3 +1,14 @@
+# デシジョンテーブル
+#
+# A. 軸: plugins/claq/hooks/hooks.json の matcher 宣言 × フック実装の受理ツール名
+# | ID | 対象                    | 条件                                    | 期待値                                   | 備考                                      |
+# |----|-------------------------|-----------------------------------------|------------------------------------------|-------------------------------------------|
+# | A1 | "*" 以外の全 matcher    | 正規表現として評価される                | ^(...)$ でアンカーされている             | 非アンカーは MCP ツール名へ部分一致する   |
+# | A2 | 対応表 TOOL_GATED_HOOKS | hooks.json の登録                       | 表の全フックが hooks.json に現れる       | 表の腐敗検出                              |
+# | A3 | tool-gated の各 matcher | _TOOL_NAME_MAP の別名・正規化名         | 受理名と全別名が揃い、無視される名が無い | 手動同期の機械的担保                      |
+# | A4 | PreToolUse の全フック   | onFailure                               | "continue"                               | ADR: Git Bash の無い Windows は fail-open |
+# | A5 | PowerShell ツール名     | block_no_verify へ --no-verify の commit | exit 2                                   | PowerShell も Bash と同じく判定する       |
+
 """hooks.json の matcher と `_TOOL_NAME_MAP` の同期を機械的に担保するテスト。
 
 hooks.json はコメントを書けない JSON なので、matcher の設計判断はここに残す。
@@ -85,7 +96,7 @@ def _alternatives(matcher: str) -> list[str]:
 
 
 def test_all_non_wildcard_matchers_are_anchored() -> None:
-    """"*" 以外の全 matcher は ^(...)$ でアンカーされている。"""
+    """A1: "*" 以外の全 matcher は ^(...)$ でアンカーされている。"""
     unanchored = [
         (event, entry["matcher"])
         for event, entry in _iter_entries()
@@ -95,7 +106,7 @@ def test_all_non_wildcard_matchers_are_anchored() -> None:
 
 
 def test_every_tool_gated_hook_is_present() -> None:
-    """対応表の全フックが hooks.json に登録されている（表の腐敗検出）。"""
+    """A2: 対応表の全フックが hooks.json に登録されている（表の腐敗検出）。"""
     assert {module for module, _matcher, _accepted in _tool_gated_entries()} == set(TOOL_GATED_HOOKS)
 
 
@@ -103,7 +114,7 @@ def test_every_tool_gated_hook_is_present() -> None:
 def test_matcher_lists_every_accepted_alias_and_no_ignored_name(
     module: str, matcher: str, accepted: frozenset[str]
 ) -> None:
-    """matcher と `_TOOL_NAME_MAP` の手動同期: 受理する正規化名とその全別名が揃い、フックが必ず無視する（起動が無駄な）名前が無いこと。"""
+    """A3: matcher と `_TOOL_NAME_MAP` の手動同期: 受理する正規化名とその全別名が揃い、フックが必ず無視する（起動が無駄な）名前が無いこと。"""
     alternatives = set(_alternatives(matcher))
     # 正規化前の別名（Copilot CLI の小文字名・Codex の apply_patch 等）と、正規化後の名前（Claude Code 表記）そのもの。
     aliases = {raw for raw, normalized in _TOOL_NAME_MAP.items() if normalized in accepted}
@@ -115,7 +126,7 @@ def test_matcher_lists_every_accepted_alias_and_no_ignored_name(
 
 
 def test_pre_tool_use_hooks_continue_on_failure() -> None:
-    """PreToolUse のフックは ``onFailure: continue`` を持つ。
+    """A4: PreToolUse のフックは ``onFailure: continue`` を持つ。
 
     Git Bash の無い Windows の Claude Code は ``command`` を PowerShell で実行し、そこでは起動できない
     フックの失敗が、未設定のままだとツール呼び出しを止める。環境の故障は fail-open に倒す
@@ -131,7 +142,7 @@ def test_pre_tool_use_hooks_continue_on_failure() -> None:
 
 
 def test_powershell_tool_is_judged_like_bash(monkeypatch: pytest.MonkeyPatch) -> None:
-    """PowerShell ツールの入力も、Bash と同じく保護フックが判定する。
+    """A5: PowerShell ツールの入力も、Bash と同じく保護フックが判定する。
 
     Windows で PowerShell ツールが有効なとき、Claude Code はシェルのコマンドをそちらへ流し、``Bash`` だけに
     一致する matcher のフックは発火しない。

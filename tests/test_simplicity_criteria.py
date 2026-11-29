@@ -1,3 +1,11 @@
+# デシジョンテーブル
+#
+# A. 軸: 「実装の手順」（簡潔さ基準）の写し
+# | ID | 規則                                                                  | 期待値 | 備考                    |
+# |----|-----------------------------------------------------------------------|--------|-------------------------|
+# | A1 | 登録済みの各写しが正本（tdd-writer）の箇条書きを連続した行で含む      | 満たす | 写しごとに 1 ケース     |
+# | A2 | 箇条書きの先頭行を持つ定義が、正本と登録済みの写しに限られる          | 満たす | 登録漏れの写しを検知    |
+
 """コードを書く定義の実装の手順が一字一句そろっていることを固定する構造テスト。
 
 docs/adr/code-simplicity-and-defense.md は、サブエージェントに参照先が届かないため、
@@ -48,16 +56,16 @@ def _contains(lines: list[str], block: list[str]) -> bool:
     return any(lines[i : i + len(block)] == block for i in range(len(lines) - len(block) + 1))
 
 
-@pytest.mark.parametrize("relative_path", _COPIES, ids=str)
+@pytest.mark.parametrize("relative_path", _COPIES, ids=lambda path: f"A1-{path}")
 def test_copy_contains_canonical_block(relative_path: Path) -> None:
-    """各定義が正本と同じ実装の手順を、一字一句同じ連続した行として含むこと。"""
+    """A1: 各定義が正本と同じ実装の手順を、一字一句同じ連続した行として含むこと。"""
     assert _contains(_lines(relative_path), _canonical_block()), (
         f"{relative_path} の実装の手順が {_CANONICAL} と一致しない"
     )
 
 
 def test_every_partial_copy_is_registered() -> None:
-    """基準の先頭行を持つ定義が、正本と登録済みの写しに限られること。
+    """A2: 基準の先頭行を持つ定義が、正本と登録済みの写しに限られること。
 
     写しを新しい定義へ足したのに登録を忘れると、その写しだけが照合から漏れてずれる。
     """

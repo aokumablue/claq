@@ -1,3 +1,24 @@
+# デシジョンテーブル
+#
+# A. 軸: PreToolUse の保護フック × payload の入力形（launcher 経由。各行は deny 値と陰性対照の対で判別を確かめる）
+# | ID | 入力軸                | 振る値                                                     | 対象フック                                   | 期待値                     | 備考                                                   |
+# |----|-----------------------|------------------------------------------------------------|----------------------------------------------|----------------------------|--------------------------------------------------------|
+# | A1 | コンテナキー × 形状   | INPUT_CONTAINER_KEYS × dict/jsonstr/listdict/liststr/barestr | block_no_verify / bash_config_protection / config_protection | deny=2 + deny JSON / 対照=0 | pre_bash_commit_quality は理由つき免除（共有層で被覆） |
+# | A2 | コンテナキー多重度    | 先頭キー無害・後続キー危険 / 全キー無害                    | PreToolUse の全フック                        | deny=2 / 対照=0            | 消費側が先勝ちだと後続キーを素通りする                 |
+# | A3 | フィールド別名        | cmd・apply_patch の生文字列と {"input": ...}               | 別名を読むフック                             | deny=2 / 対照=0            |                                                        |
+# | A4 | ツール名別名          | toolName キー・run_terminal_command / search_replace・小文字 | PreToolUse の全フック                        | deny=2 / 対照=0            | 本体で判定しない 2 フックは前方固定                    |
+# | A5 | フィールド多重度      | 正規フィールドと別名フィールドの同居（挿入順 2 方向）      | PreToolUse の全フック                        | deny=2 / 対照=0            |                                                        |
+#
+# B. 軸: ゲート表と実装・hooks.json の照合
+# | ID | 照合                                             | 期待値                                                 | 備考                                     |
+# |----|--------------------------------------------------|--------------------------------------------------------|------------------------------------------|
+# | B1 | 各軸のゲート表 ∪ 免除 と hooks.json の PreToolUse | 等しい。免除は形状軸だけで理由が空でない               | 新フックの登録漏れを検出                 |
+# | B2 | 本体でツール名を読むフック（AST）と _IN_HOOK_TOOL_NAME_GATES | 等しい                                         | A4 の前方固定に歯を持たせる              |
+# | B3 | 宣言したツール名別名の正規化結果                 | 本体の受理集合に入る                                   | 写経した別名が _TOOL_NAME_MAP から落ちる |
+# | B4 | 実装が読むフィールド別名とゲートが流す別名       | hook ごとに等しい                                      | 等号で照合（部分集合では漏れる）         |
+# | B5 | 実装が payload 直下から読むキーとツール名別名の name_key | 等しい                                         |                                          |
+# | B6 | 実装へ別名を 1 つ足した変異ソース                | B4 の等号が破れる                                      | 抽出器が実装を読めていることの実測       |
+
 """PreToolUse 入力軸のゲートと、実装が読む別名の等号照合。
 
 launcher 経由で hook を起動し、コンテナキー・形状・多重度・フィールド別名・
@@ -87,7 +108,7 @@ _SHAPE_GATE_EXEMPTIONS = {
 def test_pre_tool_use_hook_discriminates_across_container_and_shape(
     hook: str, container_key: str, shape: str, tmp_path: Path
 ) -> None:
-    """全コンテナキー × 全形状で、deny されるべき payload が exit 2、陰性対照が exit 0 になること。"""
+    """A1: 全コンテナキー × 全形状で、deny されるべき payload が exit 2、陰性対照が exit 0 になること。"""
     tool_name, field, deny_value, allow_value = _SHAPE_GATED_HOOKS[hook]
     wrap = _PAYLOAD_SHAPES[shape]
 
@@ -116,7 +137,7 @@ _MULTIPLICITY_GATED_HOOKS = {
 
 @pytest.mark.parametrize("hook", sorted(_MULTIPLICITY_GATED_HOOKS))
 def test_pre_tool_use_hook_scans_every_container_key(hook: str, tmp_path: Path) -> None:
-    """先頭キーが無害でも後続キーに入った危険な入力を deny し、全キー無害の多重コンテナは通すこと。"""
+    """A2: 先頭キーが無害でも後続キーに入った危険な入力を deny し、全キー無害の多重コンテナは通すこと。"""
     tool_name, field, deny_value, allow_value = _MULTIPLICITY_GATED_HOOKS[hook]
     first, last = INPUT_CONTAINER_KEYS[0], INPUT_CONTAINER_KEYS[-1]
 
@@ -182,7 +203,7 @@ _FIELD_ALIAS_CASES = {
 
 @pytest.mark.parametrize("case_id", sorted(_FIELD_ALIAS_CASES))
 def test_pre_tool_use_hook_reads_field_aliases(case_id: str, tmp_path: Path) -> None:
-    """別名フィールドに入った危険な入力も deny し、同じ別名フィールドの無害な値は通すこと。"""
+    """A3: 別名フィールドに入った危険な入力も deny し、同じ別名フィールドの無害な値は通すこと。"""
     hook, tool_name, deny_input, allow_input = _FIELD_ALIAS_CASES[case_id]
 
     _assert_discriminates(
@@ -275,33 +296,6 @@ def _hooks_reading_tool_name_in_body() -> set[str]:
     }
 
 
-def test_in_hook_tool_name_gate_registration_matches_implementation() -> None:
-    """本体でツール名を読むフックの集合が `_IN_HOOK_TOOL_NAME_GATES` と一致すること。
-
-    ツール名別名軸の vacuous な 6 行（block_no_verify / pre_bash_commit_quality）を残す判断を支える唯一の機械的な
-    根拠。両フックが本体判定を持てばここが赤くなって登録を強制し、受理集合の登録をこっそり消す方向も塞ぐ。
-    """
-    assert _hooks_reading_tool_name_in_body() == set(_IN_HOOK_TOOL_NAME_GATES), (
-        "本体でツール名を読むフックと受理集合の宣言がずれている: "
-        f"実装={sorted(_hooks_reading_tool_name_in_body())} "
-        f"宣言={sorted(_IN_HOOK_TOOL_NAME_GATES)}"
-    )
-
-
-def test_declared_tool_name_aliases_normalize_into_hook_gate() -> None:
-    """宣言した別名が、本体の受理集合へ実際に正規化されること。
-
-    別名の一覧はテスト側の写経なので、`_TOOL_NAME_MAP` から別名が落ちてもプロセス層テストは「対象外ツールなので
-    exit 0」を陰性対照として緑に読み、保護が消えたことを緑のまま通す。正規化の対応そのものを突き合わせる。
-    """
-    for hook, gate in _IN_HOOK_TOOL_NAME_GATES.items():
-        _, _, _, aliases = _TOOL_NAME_ALIAS_GATED_HOOKS[hook]
-        for name_key, name_value in aliases:
-            assert normalize_tool_name(name_value).lower() in gate, (
-                f"{hook}: {name_key}={name_value} が正規化後に {sorted(gate)} へ落ちない"
-            )
-
-
 def _tool_name_alias_cases() -> list[tuple[str, str, str]]:
     """(hook, ツール名キー, ツール名値) の全組み合わせを宣言順に列挙する。"""
     return [
@@ -313,7 +307,7 @@ def _tool_name_alias_cases() -> list[tuple[str, str, str]]:
 
 @pytest.mark.parametrize(("hook", "name_key", "name_value"), _tool_name_alias_cases())
 def test_pre_tool_use_hook_accepts_tool_name_aliases(hook: str, name_key: str, name_value: str, tmp_path: Path) -> None:
-    """ハーネス固有のツール名表記でも危険な入力を deny し、同じ表記の無害な値は通すこと。
+    """A4: ハーネス固有のツール名表記でも危険な入力を deny し、同じ表記の無害な値は通すこと。
 
     別名が正規化から落ちたときの壊れ方は両極とも exit 0（対象外ツール扱いの早期 return）なので、陰性側だけでは判別できない。
     """
@@ -346,7 +340,7 @@ _FIELD_MULTIPLICITY_GATED_HOOKS = {
 @pytest.mark.parametrize("hook", sorted(_FIELD_MULTIPLICITY_GATED_HOOKS))
 @pytest.mark.parametrize("dangerous_first", [False, True])
 def test_pre_tool_use_hook_scans_every_field_alias(hook: str, dangerous_first: bool, tmp_path: Path) -> None:
-    """正規フィールドと別名フィールドが同居しても危険な側を deny し、全フィールド無害なら通すこと。
+    """A5: 正規フィールドと別名フィールドが同居しても危険な側を deny し、全フィールド無害なら通すこと。
 
     dict の挿入順を両方向で流し、順序依存の実装へ戻した場合にどちらの向きでも赤くなるようにする。
     """
@@ -365,15 +359,15 @@ def test_pre_tool_use_hook_scans_every_field_alias(hook: str, dangerous_first: b
 @pytest.mark.parametrize(
     ("covered", "exemptions"),
     [
-        pytest.param(set(_SHAPE_GATED_HOOKS), _SHAPE_GATE_EXEMPTIONS, id="shape"),
-        pytest.param(set(_MULTIPLICITY_GATED_HOOKS), {}, id="container-multiplicity"),
-        pytest.param({case[0] for case in _FIELD_ALIAS_CASES.values()}, {}, id="field-alias"),
-        pytest.param(set(_TOOL_NAME_ALIAS_GATED_HOOKS), {}, id="tool-name-alias"),
-        pytest.param(set(_FIELD_MULTIPLICITY_GATED_HOOKS), {}, id="field-multiplicity"),
+        pytest.param(set(_SHAPE_GATED_HOOKS), _SHAPE_GATE_EXEMPTIONS, id="B1-shape"),
+        pytest.param(set(_MULTIPLICITY_GATED_HOOKS), {}, id="B1-container-multiplicity"),
+        pytest.param({case[0] for case in _FIELD_ALIAS_CASES.values()}, {}, id="B1-field-alias"),
+        pytest.param(set(_TOOL_NAME_ALIAS_GATED_HOOKS), {}, id="B1-tool-name-alias"),
+        pytest.param(set(_FIELD_MULTIPLICITY_GATED_HOOKS), {}, id="B1-field-multiplicity"),
     ],
 )
 def test_every_pre_tool_use_hook_is_gated_on_each_axis(covered: set[str], exemptions: dict[str, str]) -> None:
-    """hooks.json の PreToolUse の全 hook が各軸のゲート表に載り、表に hooks.json に無い hook が無いこと。
+    """B1: hooks.json の PreToolUse の全 hook が各軸のゲート表に載り、表に hooks.json に無い hook が無いこと。
 
     新しい保護フックの宣言を忘れると、その hook だけ一部の入力の形しか検証されないまま出荷される。免除は形状軸だけに
     理由つきで置ける。他の軸の消費側の意味論（読むフィールド名・ツール名・先勝ちかどうか）はフックごとの別実装で、
@@ -381,6 +375,33 @@ def test_every_pre_tool_use_hook_is_gated_on_each_axis(covered: set[str], exempt
     """
     assert covered | set(exemptions) == _pre_tool_use_modules()
     assert all(exemptions.values()), "免除には理由が要る"
+
+
+def test_in_hook_tool_name_gate_registration_matches_implementation() -> None:
+    """B2: 本体でツール名を読むフックの集合が `_IN_HOOK_TOOL_NAME_GATES` と一致すること。
+
+    ツール名別名軸の vacuous な 6 行（block_no_verify / pre_bash_commit_quality）を残す判断を支える唯一の機械的な
+    根拠。両フックが本体判定を持てばここが赤くなって登録を強制し、受理集合の登録をこっそり消す方向も塞ぐ。
+    """
+    assert _hooks_reading_tool_name_in_body() == set(_IN_HOOK_TOOL_NAME_GATES), (
+        "本体でツール名を読むフックと受理集合の宣言がずれている: "
+        f"実装={sorted(_hooks_reading_tool_name_in_body())} "
+        f"宣言={sorted(_IN_HOOK_TOOL_NAME_GATES)}"
+    )
+
+
+def test_declared_tool_name_aliases_normalize_into_hook_gate() -> None:
+    """B3: 宣言した別名が、本体の受理集合へ実際に正規化されること。
+
+    別名の一覧はテスト側の写経なので、`_TOOL_NAME_MAP` から別名が落ちてもプロセス層テストは「対象外ツールなので
+    exit 0」を陰性対照として緑に読み、保護が消えたことを緑のまま通す。正規化の対応そのものを突き合わせる。
+    """
+    for hook, gate in _IN_HOOK_TOOL_NAME_GATES.items():
+        _, _, _, aliases = _TOOL_NAME_ALIAS_GATED_HOOKS[hook]
+        for name_key, name_value in aliases:
+            assert normalize_tool_name(name_value).lower() in gate, (
+                f"{hook}: {name_key}={name_value} が正規化後に {sorted(gate)} へ落ちない"
+            )
 
 
 # --- 実装が読む別名と、ゲートが流す別名の等号照合 -----------------------------------
@@ -491,7 +512,7 @@ def _gate_field_aliases(hook: str) -> set[str]:
 
 @pytest.mark.parametrize("hook", sorted(_pre_tool_use_modules()))
 def test_field_alias_gate_flows_every_alias_the_implementation_reads(hook: str) -> None:
-    """実装が読むフィールド別名と、ゲートが流す別名が一致すること。
+    """B4: 実装が読むフィールド別名と、ゲートが流す別名が一致すること。
 
     実装側が増えれば「載せていない別名がある」、ゲート側が増えれば「実装が読まないフィールドを流していて陽性が
     空振りしている」。hook の一覧は hooks.json から取るため、新しい PreToolUse hook は自動でこの照合の対象になる。
@@ -506,7 +527,7 @@ def test_field_alias_gate_flows_every_alias_the_implementation_reads(hook: str) 
 
 
 def test_payload_key_reads_match_tool_name_alias_gate() -> None:
-    """実装が payload 直下から読むツール名キーと、ツール名別名軸の name_key が一致すること。
+    """B5: 実装が payload 直下から読むツール名キーと、ツール名別名軸の name_key が一致すること。
 
     `_PAYLOAD_KEY_READERS` はフィールド別名の等号から外れる唯一のバケットなので、ここで別の等号に載せる。
     ツール名を本体で読むのは 2 フックだけで残る 2 フックは実装側が空集合になるため、hook 単位ではなく
@@ -537,7 +558,7 @@ _WIDENED_COMMAND_ALIAS_TUPLE = 'for key in ("command", "cmd", "commandLine")'
 
 
 def test_field_alias_gate_reddens_when_implementation_gains_an_alias() -> None:
-    """実装へ別名を 1 つ足すと、上の等号が実際に破れること。
+    """B6: 実装へ別名を 1 つ足すと、上の等号が実際に破れること。
 
     常に空集合を返す抽出器でも等号テストはゲート側と噛み合わなくなるまで緑のままなので、緑であることは
     抽出器が動いている証拠にならない。実装を変異させた入力で抽出結果が広がり等号が破れることを実測する。

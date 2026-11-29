@@ -1,3 +1,47 @@
+# デシジョンテーブル
+#
+# A. 関数: adapters.normalize_order（_at・_string・_text・_integer・_number・_code・_objects・_created_at を含む）
+# | ID  | 上流の受注                                                   | 期待値                                              | 備考                                |
+# |-----|--------------------------------------------------------------|-----------------------------------------------------|-------------------------------------|
+# | A1  | 見本の受注（備考に制御列と不可視文字）                       | 包み・略語・コード・UTC を外し、備考は無害化        |                                     |
+# | A2  | 備考が空                                                     | note は null、配送は含めない                        | `or None`                           |
+# | A3  | 見本の全受注                                                 | label に顧客名を入れない                            |                                     |
+# | A4  | 全ての文字列に制御列・不可視文字・長い値                     | 全て無害化し、定数の上限で切る                      | clean_text                          |
+# | A5  | 入れ物が dict でない・キーが無い・文字列の項目が別の型       | UpstreamError(502)                                  | `_at`・`_string`                    |
+# | A6  | ordSts が未知・bool・float・str                              | 502                                                 | `_code` は型も一致を要求            |
+# | A7  | createdAt が非文字列・ISO でない・時差なし・範囲外           | 502                                                 | ValueError・OverflowError           |
+# | A8  | customerRef が未知                                           | 502                                                 |                                     |
+# | A9  | 金額が bool・str・NaN・inf・float にできない巨大な int       | 502                                                 | `_number` の OverflowError・isfinite |
+# | A10 | lines が list でない・要素が dict でない・qty が int でない（bool・float を含む） | 502                             | `_objects`・`_integer`              |
+# | A11 | 不正な値                                                     | detail は項目名だけで、値を書かない                 | 運用者のログ                        |
+#
+# B. 関数: adapters.normalize_shipments
+# | ID | 上流の配送                                         | 期待値                       | 備考             |
+# |----|----------------------------------------------------|------------------------------|------------------|
+# | B1 | 正しい 1 件                                        | 正規化した 1 件              |                  |
+# | B2 | 空                                                 | `[]`                         |                  |
+# | B3 | list でない・要素が dict でない・番号が非文字列・状態が未知か非文字列 | 502             | 部分失敗にできる |
+#
+# C. 関数: adapters.OrdersApi.search（_matches・_page_offset を含む）
+# | ID | 条件                                                      | 期待値                                     | 備考                    |
+# |----|-----------------------------------------------------------|--------------------------------------------|-------------------------|
+# | C1 | page_size ごとにトークンを受け渡す                        | 続きをたどり、最後は None                  | `next_offset < len`     |
+# | C2 | 自分の形（`o:<数>`）でないトークン                        | UpstreamError(400)                         | `_page_offset`          |
+# | C3 | 注文番号・顧客名・状態・顧客・作成日時の範囲              | その条件で絞る                             | `_matches` の各項       |
+# | C4 | sort が total_desc / ordered_at_desc                      | 合計の降順 / 新しい順                      | else は作成日時         |
+#
+# D. 関数: adapters.OrdersApi.get
+# | ID | order_id   | 期待値                 | 備考 |
+# |----|------------|------------------------|------|
+# | D1 | ある       | その受注               |      |
+# | D2 | 無い       | UpstreamError(404)     |      |
+#
+# E. 関数: adapters.ShipmentsApi.list_for_order
+# | ID | order_id                        | 期待値                   | 備考 |
+# |----|---------------------------------|--------------------------|------|
+# | E1 | 通常                            | 配送の一覧               |      |
+# | E2 | UNAVAILABLE_SHIPMENTS_ORDER     | UpstreamError(503)       | 部分失敗の見本 |
+
 """重ね合わせの adapters.py（見本の上流の偽物と、正規ドメインモデルへの正規化）のテスト。"""
 
 from __future__ import annotations
@@ -84,11 +128,44 @@ def _search(adapters: types.ModuleType, **conditions: Any) -> tuple[list[str], s
     return [raw["data"]["id"] for raw in raw_page], next_page
 
 
+#: 正規化が 502 にする上流の値（行 ID、`order.` か `shipments.` で始まるパス、置き換える値）。
+_MALFORMED: list[tuple[str, str, Any]] = [
+    ("A5", "order", []),
+    ("A5", "order.data", _DELETE),
+    ("A5", "order.data", "x"),
+    ("A5", "order.data.id", 1),
+    ("A5", "order.data.attributes", _DELETE),
+    ("A5", "order.data.attributes.number", 7),
+    ("A5", "order.data.attributes.customerRef", 1),
+    ("A5", "order.data.attributes.grandTotal", 100),
+    ("A5", "order.data.attributes.grandTotal.ccy", 392),
+    ("A5", "order.data.attributes.shipTo.addr", "大阪市"),
+    ("A5", "order.data.attributes.shipTo.addr.city", None),
+    ("A5", "order.data.attributes.shipTo.addr.zip", 5300001),
+    ("A5", "order.data.attributes.lines.0.sku", None),
+    ("A5", "order.data.attributes.lines.0.unitPrice", _DELETE),
+    ("A5", "order.data.attributes.memo", None),
+    *(("A6", "order.data.attributes.ordSts", status) for status in [5, True, 1.0, "1"]),
+    *(("A7", "order.data.attributes.createdAt", created) for created in [0, "yesterday", "2026-09-01T01:00:00", "9999-12-31T23:00:00Z"]),
+    ("A8", "order.data.attributes.customerRef", "cus_9999999999"),
+    *(("A9", "order.data.attributes.grandTotal.value", amount) for amount in [True, "100", float("nan"), float("inf"), 10**400]),
+    ("A9", "order.data.attributes.lines.0.unitPrice.value", "1000"),
+    ("A10", "order.data.attributes.lines", {"sku": "SKU"}),
+    ("A10", "order.data.attributes.lines.0", "SKU"),
+    *(("A10", "order.data.attributes.lines.0.qty", quantity) for quantity in ["2", {"n": 2}, True, False, 2.5, 2.0, None]),
+    ("B3", "shipments", {"trackingNo": "TRK1"}),
+    ("B3", "shipments.0", "TRK1"),
+    ("B3", "shipments.0.trackingNo", 1),
+    ("B3", "shipments.0.st", "X"),
+    ("B3", "shipments.0.st", 1),
+]
+
+
 class TestAdapters:
     """重ね合わせの見本の上流（偽物）と正規化。"""
 
     def test_normalize_order(self, adapters: types.ModuleType) -> None:
-        """包み・略語・数値コード・UTC を外して正規ドメインモデルにし、備考は無害化して空なら null にする（配送は含めず normalize_shipments で別に作る）。"""
+        """A1, A2: 包み・略語・数値コード・UTC を外して正規ドメインモデルにし、備考は無害化して空なら null にする（配送は含めず normalize_shipments で別に作る）。"""
         order = adapters.normalize_order(adapters._raw_order(7))
         assert order == {
             "order_id": "ord_000007",
@@ -107,24 +184,14 @@ class TestAdapters:
         order = adapters.normalize_order(adapters._raw_order(1))
         assert ("shipments" in order, order["note"]) == (False, None)
 
-    def test_normalize_shipments(self, adapters: types.ModuleType) -> None:
-        """配送は受注とは別に正規化する（形の不正を配送だけの部分失敗にできるように）。"""
-        assert adapters.normalize_shipments([{"trackingNo": "TRK1", "st": "T"}]) == [
-            {"tracking_number": "TRK1", "state": "in_transit"}
-        ]
-        assert adapters.normalize_shipments([]) == []
-        with pytest.raises(adapters.UpstreamError) as raised:
-            adapters.normalize_shipments([{"trackingNo": "TRK1", "st": "X"}])
-        assert raised.value.status == 502
-
     def test_label_has_no_customer_name(self, adapters: types.ModuleType) -> None:
-        """label は注文番号（注文日）だけにする（顧客名は customer.label の項目で取らせる）。"""
+        """A3: label は注文番号（注文日）だけにする（顧客名は customer.label の項目で取らせる）。"""
         for raw in adapters._ORDERS:
             order = adapters.normalize_order(raw)
             assert order["customer"]["label"] not in order["label"], order["label"]
 
     def test_normalize_cleans_every_upstream_string(self, adapters: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-        """上流由来の全ての文字列から制御列・不可視文字を除き、長さを定数の上限で抑える。"""
+        """A4: 上流由来の全ての文字列から制御列・不可視文字を除き、長さを定数の上限で抑える。"""
         dirt = "\x1b[31m\x07\u202e" + "x" * 2000
         raw = adapters._raw_order(1)
         attributes = raw["data"]["attributes"]
@@ -155,63 +222,34 @@ class TestAdapters:
 
     @pytest.mark.parametrize(
         ("path", "value"),
-        [
-            ("order", []),
-            ("order.data", _DELETE),
-            ("order.data", "x"),
-            ("order.data.id", 1),
-            ("order.data.attributes", _DELETE),
-            ("order.data.attributes.number", 7),
-            ("order.data.attributes.ordSts", 5),
-            ("order.data.attributes.ordSts", True),
-            ("order.data.attributes.ordSts", 1.0),
-            ("order.data.attributes.ordSts", "1"),
-            ("order.data.attributes.createdAt", 0),
-            ("order.data.attributes.createdAt", "yesterday"),
-            ("order.data.attributes.createdAt", "2026-09-01T01:00:00"),
-            ("order.data.attributes.createdAt", "9999-12-31T23:00:00Z"),
-            ("order.data.attributes.customerRef", 1),
-            ("order.data.attributes.customerRef", "cus_9999999999"),
-            ("order.data.attributes.grandTotal", 100),
-            ("order.data.attributes.grandTotal.value", True),
-            ("order.data.attributes.grandTotal.value", "100"),
-            ("order.data.attributes.grandTotal.value", float("nan")),
-            ("order.data.attributes.grandTotal.value", float("inf")),
-            pytest.param("order.data.attributes.grandTotal.value", 10**400, id="grandTotal.value-overflow"),
-            ("order.data.attributes.grandTotal.ccy", 392),
-            ("order.data.attributes.shipTo.addr", "大阪市"),
-            ("order.data.attributes.shipTo.addr.city", None),
-            ("order.data.attributes.shipTo.addr.zip", 5300001),
-            ("order.data.attributes.lines", {"sku": "SKU"}),
-            ("order.data.attributes.lines.0", "SKU"),
-            ("order.data.attributes.lines.0.sku", None),
-            *(("order.data.attributes.lines.0.qty", quantity) for quantity in ["2", {"n": 2}, True, False, 2.5, 2.0, None]),
-            ("order.data.attributes.lines.0.unitPrice", _DELETE),
-            ("order.data.attributes.lines.0.unitPrice.value", "1000"),
-            ("order.data.attributes.memo", None),
-            ("shipments", {"trackingNo": "TRK1"}),
-            ("shipments.0", "TRK1"),
-            ("shipments.0.trackingNo", 1),
-            ("shipments.0.st", "X"),
-            ("shipments.0.st", 1),
-        ],
+        [pytest.param(path, value, id=f"{row}-{path.removeprefix('order.data.')}") for row, path, value in _MALFORMED],
     )
     def test_normalize_malformed_upstream_raises_502(
         self, adapters: types.ModuleType, facade: types.SimpleNamespace, path: str, value: Any
     ) -> None:
-        """上流の値の型・コード・日時・数値・入れ物が想定と違えば（明細の数量は bool を除く int だけを通す）、素通しも汎用の例外もせず、上流の失敗（502）にする。"""
+        """A5, A6, A7, A8, A9, A10, B3: 上流の値の型・コード・日時・数値・入れ物が想定と違えば（明細の数量は bool を除く int だけを通す）、素通しも汎用の例外もせず、上流の失敗（502）にする。"""
         with pytest.raises(facade.upstream.UpstreamError) as malformed:
             _normalize_replaced(adapters, path, value)
         assert malformed.value.status == 502
 
     def test_normalize_malformed_detail_names_field_only(self, adapters: types.ModuleType, facade: types.SimpleNamespace) -> None:
-        """502 の detail（運用者のログに出る）は項目の名前だけを書き、上流の値は書かない。"""
+        """A11: 502 の detail（運用者のログに出る）は項目の名前だけを書き、上流の値は書かない。"""
         with pytest.raises(facade.upstream.UpstreamError) as malformed:
             _normalize_replaced(adapters, "order.data.attributes.lines.0.qty", "SECRET-42")
         assert ("qty" in malformed.value.detail, "SECRET-42" in str(malformed.value)) == (True, False)
 
+    def test_normalize_shipments(self, adapters: types.ModuleType) -> None:
+        """B1, B2, B3: 配送は受注とは別に正規化する（形の不正を配送だけの部分失敗にできるように）。"""
+        assert adapters.normalize_shipments([{"trackingNo": "TRK1", "st": "T"}]) == [
+            {"tracking_number": "TRK1", "state": "in_transit"}
+        ]
+        assert adapters.normalize_shipments([]) == []
+        with pytest.raises(adapters.UpstreamError) as raised:
+            adapters.normalize_shipments([{"trackingNo": "TRK1", "st": "X"}])
+        assert raised.value.status == 502
+
     def test_search_pages_with_upstream_tokens(self, adapters: types.ModuleType) -> None:
-        """ページトークンを受け渡して続きをたどり、最後のページでは None を返す。"""
+        """C1: ページトークンを受け渡して続きをたどり、最後のページでは None を返す。"""
         expected = [raw["data"]["id"] for raw in adapters._ORDERS if raw["data"]["attributes"]["customerRef"] == "cus_0000000001"]
         seen: list[str] = []
         tokens: list[str | None] = []
@@ -225,17 +263,17 @@ class TestAdapters:
         assert seen == expected
         assert tokens == ["o:3", "o:6", None]
 
-    @pytest.mark.parametrize("page", ["o:-3", "o:x", "3", "o:3 "])
+    @pytest.mark.parametrize("page", ["o:-3", "o:x", "3", "o:3 "], ids=["C2-negative", "C2-not-number", "C2-no-prefix", "C2-trailing-space"])
     def test_search_rejects_foreign_page_token(
         self, adapters: types.ModuleType, facade: types.SimpleNamespace, page: str
     ) -> None:
-        """自分が返した形（`o:` と件数）でないトークンは 400 にする（既定の cursor は署名せず書き換えられる）。"""
+        """C2: 自分が返した形（`o:` と件数）でないトークンは 400 にする（既定の cursor は署名せず書き換えられる）。"""
         with pytest.raises(facade.upstream.UpstreamError) as rejected:
             _search(adapters, page=page)
         assert rejected.value.status == 400
 
     def test_search_filters_and_sorts(self, adapters: types.ModuleType) -> None:
-        """注文番号・顧客名の部分一致、状態、作成日時の範囲で絞り、合計の降順にも並べる。"""
+        """C3, C4: 注文番号・顧客名の部分一致、状態、作成日時の範囲で絞り、合計の降順にも並べる。"""
         assert _search(adapters, text="ORD-2026-0007")[0] == ["ord_000007"]
         assert len(_search(adapters, text="佐藤")[0]) == len(_search(adapters, customer_ref="cus_0000000002")[0])
         assert _search(adapters, status_codes=[9])[0] == [f"ord_{number:06d}" for number in range(1, 26) if number % 5 == 4]
@@ -247,14 +285,14 @@ class TestAdapters:
         assert newest_first[0] == "ord_000025"
 
     def test_get(self, adapters: types.ModuleType, facade: types.SimpleNamespace) -> None:
-        """受注を 1 件返し、無ければ 404 の UpstreamError にする。"""
+        """D1, D2: 受注を 1 件返し、無ければ 404 の UpstreamError にする。"""
         assert asyncio.run(adapters.OrdersApi().get("ord_000002"))["data"]["id"] == "ord_000002"
         with pytest.raises(facade.upstream.UpstreamError) as missing:
             asyncio.run(adapters.OrdersApi().get("ord_999999"))
         assert missing.value.status == 404
 
     def test_shipments(self, adapters: types.ModuleType, facade: types.SimpleNamespace) -> None:
-        """配送を返し、部分失敗の見本は 503 にする。"""
+        """E1, E2: 配送を返し、部分失敗の見本は 503 にする。"""
         shipments = adapters.ShipmentsApi()
         assert asyncio.run(shipments.list_for_order("ord_000004")) == [{"trackingNo": "TRK000000040", "st": "P"}]
         with pytest.raises(facade.upstream.UpstreamError) as unavailable:

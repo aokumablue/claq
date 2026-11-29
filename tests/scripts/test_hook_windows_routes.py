@@ -1,3 +1,19 @@
+# デシジョンテーブル
+#
+# A. 軸: Windows で hooks.json の command フックを Git Bash から起動する（CLAUDE_PLUGIN_ROOT の区切り × フック × 入力）
+# | ID | フック              | ツール入力                       | 期待値 | 備考                              |
+# |----|---------------------|----------------------------------|--------|-----------------------------------|
+# | A1 | block_no_verify     | 許可される Bash                  | 0      | `\` 区切り・`/` 区切りの両方     |
+# | A2 | block_no_verify     | --no-verify の Bash / PowerShell | 2      |                                   |
+# | A3 | config_protection   | 通常ファイルへの Write           | 0      |                                   |
+# | A4 | config_protection   | 設定ファイルへの Write           | 2      |                                   |
+#
+# B. 軸: Windows で hooks.json の powershell フィールドを PowerShell -Command で起動する
+# | ID | ツール入力   | 期待値                                    | 備考                          |
+# |----|--------------|-------------------------------------------|-------------------------------|
+# | B1 | 許可される   | 0、stdout 空                              |                               |
+# | B2 | deny される  | stdout の permissionDecision が deny、非 0 | -Command は 2 を 1 に丸めうる |
+
 """Windows で、ホストと同じ経路から hooks.json のフックを起動する契約テスト。
 
 Windows の CI ジョブでだけ走り、他の OS では skip する。
@@ -69,12 +85,12 @@ def _run(argv: list[str], payload: dict, tmp_path: Path, plugin_root: str) -> su
         ("claq.hooks.config_protection", _WRITE_ALLOW, 0),
         ("claq.hooks.config_protection", _WRITE_DENY, 2),
     ],
-    ids=["bash-allow", "bash-deny", "powershell-tool-deny", "write-allow", "write-deny"],
+    ids=["A1-bash-allow", "A2-bash-deny", "A2-powershell-tool-deny", "A3-write-allow", "A4-write-deny"],
 )
 def test_command_under_git_bash(
     tmp_path: Path, root_style: str, module: str, payload: dict, expected: int
 ) -> None:
-    """Claude Code と同じく ``command`` を Git Bash で実行し、allow は 0、deny は 2 で返ること。"""
+    """A1, A2, A3, A4: Claude Code と同じく ``command`` を Git Bash で実行し、allow は 0、deny は 2 で返ること。"""
     plugin_root = str(_PLUGIN_ROOT) if root_style == "native" else _PLUGIN_ROOT.as_posix()
 
     result = _run([str(_GIT_BASH), "-c", _hook(module)["command"]], payload, tmp_path, plugin_root)
@@ -85,10 +101,10 @@ def test_command_under_git_bash(
 @pytest.mark.parametrize(
     ("payload", "denied"),
     [(_BASH_ALLOW, False), (_BASH_DENY, True)],
-    ids=["allow", "deny"],
+    ids=["B1-allow", "B2-deny"],
 )
 def test_powershell_field_under_powershell(tmp_path: Path, payload: dict, denied: bool) -> None:
-    """``powershell`` の文字列を PowerShell で実行し、deny を stdout の permissionDecision で返すこと。"""
+    """B1, B2: ``powershell`` の文字列を PowerShell で実行し、deny を stdout の permissionDecision で返すこと。"""
     powershell = shutil.which("pwsh") or shutil.which("powershell")
     assert powershell is not None
     script = _hook("claq.hooks.block_no_verify")["powershell"].replace("${CLAUDE_PLUGIN_ROOT}", str(_PLUGIN_ROOT))

@@ -1,3 +1,12 @@
+# デシジョンテーブル
+#
+# A. 軸: 保護フック 4 種（block_no_verify / config_protection / bash_config_protection / pre_bash_commit_quality）の main() × stdin の状態
+# | ID | stdin の状態                                  | 起動経路     | 期待値                                                   | 備考                                         |
+# |----|-----------------------------------------------|--------------|----------------------------------------------------------|----------------------------------------------|
+# | A1 | 読めなかった（StdinUnavailableError）         | in-process   | exit 2 + deny JSON + hook 名と理由入りの stderr          | ADR: 読めなかった stdin は fail-closed       |
+# | A2 | payload が無い（空文字列）                    | in-process   | exit 0・出力なし                                         | ADR: 入力が無いだけなら素通り（復旧不能を避ける） |
+# | A3 | 開いたまま何も書かれない（実プロセス）        | launcher     | abort せず exit 2 + deny JSON                            | 最初のバイトの timeout 後に終了時 abort しない |
+
 """stdin を読めなかったとき、4 つの保護 hook が揃って deny することのテスト。
 
 Windows の通常パイプでは ``select.select`` が ``OSError`` になる。それを
@@ -9,10 +18,6 @@ Windows の通常パイプでは ``select.select`` が ``OSError`` になる。�
 区別するのが修正の核心なので、両方をこの 1 ファイルで並べて固定する。
 4 hook を parametrize でまとめて見るのは、片方だけ強化されて
 「Write なら止まるが Bash なら通る」型の非対称が生まれるのを防ぐため。
-
-デシジョンテーブル:
-  - StdinUnavailableError → exit 2 + deny JSON + hook 名と理由入りの stderr
-  - 空文字列（payload なし） → exit 0・出力なし（素通り。空入力は非ブロッキングの契約を維持）
 """
 
 from __future__ import annotations
@@ -42,14 +47,14 @@ _PROTECTION_HOOKS = [
 _HOOK_IDS = [hook.rsplit(".", 1)[1] for hook, _ in _PROTECTION_HOOKS]
 
 
-@pytest.mark.parametrize(("hook", "hook_name"), _PROTECTION_HOOKS, ids=_HOOK_IDS)
+@pytest.mark.parametrize(("hook", "hook_name"), _PROTECTION_HOOKS, ids=[f"A1-{name}" for name in _HOOK_IDS])
 def test_unreadable_stdin_is_denied(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     hook: str,
     hook_name: str,
 ) -> None:
-    """読み取り不能な stdin は全保護 hook が exit 2 で拒否し、hook 名と理由を名指す deny JSON と stderr を出すこと。"""
+    """A1: 読み取り不能な stdin は全保護 hook が exit 2 で拒否し、hook 名と理由を名指す deny JSON と stderr を出すこと。"""
     reason = stdin_unreadable_message(hook_name, "pipe read failed")
     assert hook_name in reason
     assert "pipe read failed" in reason
@@ -69,11 +74,11 @@ def test_unreadable_stdin_is_denied(
     )
 
 
-@pytest.mark.parametrize("hook", [hook for hook, _ in _PROTECTION_HOOKS], ids=_HOOK_IDS)
+@pytest.mark.parametrize("hook", [hook for hook, _ in _PROTECTION_HOOKS], ids=[f"A2-{name}" for name in _HOOK_IDS])
 def test_absent_stdin_still_passes_through(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], hook: str
 ) -> None:
-    """payload が無い場合（tty 起動等）は全保護 hook が何も出さず exit 0 で素通りすること。
+    """A2: payload が無い場合（tty 起動等）は全保護 hook が何も出さず exit 0 で素通りすること。
 
     ここまで deny にすると、payload を渡さない host で全ツール呼び出しが拒否され、セッションが復旧不能になる。
     """
@@ -86,7 +91,7 @@ def test_absent_stdin_still_passes_through(
 
 
 def test_stalled_stdin_exits_cleanly_in_a_real_process(tmp_path: Path) -> None:
-    """開いたまま何も書かれない stdin でも、abort せず exit 2 と deny JSON で終わること。
+    """A3: 開いたまま何も書かれない stdin でも、abort せず exit 2 と deny JSON で終わること。
 
     ワーカーが `BufferedReader.read1()` の中でロックを握ったままブロックすると、deny を出して戻った後の
     インタプリタ終了時に stdin 後始末がそのロックを取れず `Fatal Python error: _enter_buffered_busy` で
