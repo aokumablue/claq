@@ -5,9 +5,10 @@
  * 順に適用し、ブラウザが正規化した**描画された値**で比を測る。check_site.py は
  * tokens.json 上の値でコントラストを測るので、CSS の上書きや半透明のブレンドで落ちた分は
  * ここでしか出ない。`verdict` が GREEN なら受け入れ、RED なら `failures`・`textFailures`・
- * `behaviorFailures` に出た項目を直す。
+ * `behaviorFailures` に出た項目を直す。サイドバーの現在地はスクロールを待って測るので、
+ * 結果は最後の console.log 行に出る（戻り値は Promise）。
  */
-(() => {
+(async () => {
   "use strict";
 
   const TEXT_MIN = 4.5;
@@ -49,8 +50,9 @@
   const original = { theme: root.dataset.theme, base: root.dataset.base };
   // テーマを切り替えると色が 150ms かけて遷移する。その途中を読むと
   // 「切り替え前の色」で比を測ってしまうので、測定中だけ遷移を止める。
+  // ページ内リンクの滑らかなスクロールも止め、クリックした節へ即座に移ってから現在地を読む。
   const freeze = document.createElement("style");
-  freeze.textContent = "*, *::before, *::after { transition: none !important; }";
+  freeze.textContent = "*, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }";
   document.head.append(freeze);
   const probe = document.createElement("span");
   probe.style.display = "none";
@@ -229,6 +231,44 @@
     return found;
   };
 
+  /**
+   * 指定した枚数のアニメーションフレームが過ぎるのを待つ。
+   * @param {number} count 待つフレーム数
+   * @returns {Promise<void>} 待ち終わると解決する
+   */
+  const nextFrames = (count) => new Promise((resolve) => {
+    const step = (left) => (left === 0 ? resolve() : window.requestAnimationFrame(() => step(left - 1)));
+    step(count);
+  });
+
+  /**
+   * サイドバーの各項目をクリックし、スクロール後の同期の後も現在地がその項目に付いているかを見る。
+   *
+   * クリック直後はクリックの処理が現在地を付けるので、その時点で読むと必ず通る。
+   * 位置だけで決め直す誤り（広い画面で同じ行に並ぶ節・最下部で見出しが上端へ届かない節）は、
+   * スクロールに続く同期（requestAnimationFrame）の後にしか出ない。
+   * 測り終えたらクリックの優先を解き、URL とスクロール位置を元へ戻す。
+   * @returns {Promise<object[]>} 現在地が外れた項目の記録
+   */
+  const measureNav = async () => {
+    const found = [];
+    const start = { x: window.scrollX, y: window.scrollY, url: location.href };
+    for (const item of document.querySelectorAll('.nav-item[href^="#"]')) {
+      // 飛び先の無い項目は measureBehavior の nav-target が報告する
+      if (!document.getElementById(item.getAttribute("href").slice(1))) continue;
+      item.click();
+      await nextFrames(3);
+      if (item.getAttribute("aria-current") !== "location") {
+        const marked = document.querySelector('.nav-item[aria-current="location"]');
+        found.push({ check: "nav-current", item: item.textContent.trim(), marked: marked?.textContent.trim() ?? null, width: window.innerWidth });
+      }
+    }
+    window.dispatchEvent(new Event("pointerdown"));
+    history.replaceState(history.state, "", start.url);
+    window.scrollTo(start.x, start.y);
+    return found;
+  };
+
   const failures = [];
   const textFailures = [];
   const rows = [];
@@ -255,7 +295,7 @@
     });
   });
 
-  const behaviorFailures = measureBehavior();
+  const behaviorFailures = [...measureBehavior(), ...(await measureNav())];
 
   root.dataset.theme = original.theme;
   root.dataset.base = original.base;

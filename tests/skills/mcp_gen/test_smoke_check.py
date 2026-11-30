@@ -96,7 +96,7 @@
 # | M4 | SDK の版の警告がある                         | 最後に WARN、終了コードは変えない                   |      |
 # | M5 | 検査が SmokeWarning と別の警告を出す         | SmokeWarning は WARN 行、別の警告は showwarning へ  |      |
 # | M6 | CHECKS                                       | 設定の検査以外の全ての検査を含む                    |      |
-# | M7 | 検査が AssertionError 以外の例外で落ちる     | その検査を「FAIL 名: 型: 内容」で表示し、残りを続けて 1 | SKILL.md の「FAIL の文面」を全検査で出す |
+# | M7 | 検査が AssertionError 以外の例外で落ちる     | その検査を「FAIL 名: 型: 内容（発生箇所 file:line 行）」と調べ方の行で表示し、残りを続けて 1 | SKILL.md の「FAIL の文面には直し方」 |
 #
 # N. 関数: smoke_check._exchange・_stop・_read_result（サーバとの入出力。偽のプロセスで確かめる）
 # | ID | 状況                                                    | 期待値                                              | 備考                         |
@@ -515,7 +515,7 @@ def test_main_lists_every_check(smoke_check: types.ModuleType) -> None:
 
 
 def test_main_reports_unexpected_exception_and_continues(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """M7: AssertionError 以外の例外で落ちた検査も FAIL として表示し、後続の検査を回して 1 を返す。"""
+    """M7: AssertionError 以外の例外で落ちた検査も、発生箇所と調べ方つきの FAIL として表示し、後続の検査を回して 1 を返す。"""
     module = _load_smoke_check(monkeypatch, _MINIMAL_SETTINGS)
 
     def crashing() -> None:
@@ -526,11 +526,13 @@ def test_main_reports_unexpected_exception_and_continues(monkeypatch: pytest.Mon
         """通る。"""
 
     assert _main_with(module, monkeypatch, crashing, passing) == 1
-    assert capsys.readouterr().err.splitlines() == [
-        "PASS test_settings_are_known",
-        "FAIL crashing: KeyError: 'structuredContent'",
-        "PASS passing",
-    ]
+    lines = capsys.readouterr().err.splitlines()
+    raised_at = crashing.__code__.co_firstlineno + 2
+    assert lines[0] == "PASS test_settings_are_known"
+    assert lines[1] == f"FAIL crashing: KeyError: 'structuredContent'（test_smoke_check.py:{raised_at} raise KeyError(\"structuredContent\")）"
+    assert "smoke_config.py" in lines[2]
+    assert "`.venv/bin/pytest smoke_check.py -k crashing -l`" in lines[2]
+    assert lines[3:] == ["PASS passing"]
 
 
 class _Pipe:
