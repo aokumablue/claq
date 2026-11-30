@@ -158,9 +158,10 @@
    *
    * 移動はブラウザ標準のページ内リンク（`<a href="#id">`）に任せ、ここでは
    * 現在地の表示と、狭い画面でのサイドバーを閉じる動作だけを担う。現在地は
-   * スクロール位置から決める。最下部では見出しが上端へ届かない節があるので、
-   * 最下部では最後の項目とし、直前にクリックした項目があれば次の操作
-   * （ホイール・タッチ・キー・ポインタ）までそれを優先する。
+   * スクロール位置から決める。直前にクリックした項目があれば、次の操作
+   * （ホイール・タッチ・キー・ポインタ）までそれを優先する（最下部で見出しが
+   * 上端へ届かない節や、広い画面で同じ行に並ぶ節では、位置だけでは決まらないため）。
+   * クリックが無ければ、最下部では最後の項目とする。
    */
   const bindNav = () => {
     const items = [...document.querySelectorAll('.nav-item[href^="#"]')];
@@ -181,7 +182,8 @@
         if (section.getBoundingClientRect().top <= 96) current = index;
       });
       const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
-      if (atBottom) current = pinned ?? items.length - 1;
+      if (pinned !== null) current = pinned;
+      else if (atBottom) current = items.length - 1;
       mark(items[current]);
     };
 
