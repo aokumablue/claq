@@ -33,6 +33,7 @@ import re
 import subprocess
 import sys
 import threading
+import traceback
 import unittest
 import warnings
 from collections.abc import Callable, Iterable, Iterator
@@ -734,6 +735,27 @@ CHECKS: tuple[Callable[[], None], ...] = (
 )
 
 
+def _unexpected_failure(name: str, error: Exception) -> str:
+    """想定外の例外で落ちた検査の FAIL 文面を、発生箇所と調べ方つきで組み立てる。
+
+    AssertionError の文面は検査が書いた直し方だが、想定外の例外の文面
+    （`KeyError: 'structuredContent'` など）だけでは、どの行で何が想定と違ったのかを追えない。
+
+    Args:
+        name: 落ちた検査の名前。
+        error: 検査が投げた例外。
+
+    Returns:
+        FAIL 行と、調べ方を書いた行。
+    """
+    frame = traceback.extract_tb(error.__traceback__)[-1]
+    return (
+        f"FAIL {name}: {type(error).__name__}: {error}（{Path(frame.filename).name}:{frame.lineno} {frame.line}）\n"
+        "  想定外の例外です。サーバの応答か smoke_config.py の値が、検査の想定と違う形をしています。"
+        f"traceback と局所変数（受け取った応答を含む）は `.venv/bin/pytest smoke_check.py -k {name} -l` で見られます"
+    )
+
+
 def _run_check(check: Callable[[], None]) -> bool:
     """検査を 1 つ実行し、PASS・FAIL・SKIP と、検査が出した SmokeWarning を WARN として表示する。
 
@@ -757,7 +779,7 @@ def _run_check(check: Callable[[], None]) -> bool:
             failed = True
         except Exception as error:  # noqa: BLE001
             # SKILL.md「FAIL の文面には直し方が書いてある」: 想定外の例外で実行を止めると後続の FAIL が出ない。
-            print(f"FAIL {check.__name__}: {type(error).__name__}: {error}", file=sys.stderr)
+            print(_unexpected_failure(check.__name__, error), file=sys.stderr)
             failed = True
         else:
             print(f"PASS {check.__name__}", file=sys.stderr)
