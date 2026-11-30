@@ -20,6 +20,7 @@
 # | A15 | テンプレートの図の文字                       | 全て axis-text で、font-size を個別に持たない              |      |
 # | A16 | テンプレートの図の目盛り                     | 刻みが 1・2・5 の倍数                                      |      |
 # | A17 | テンプレートの svg[role=img]                 | 全て title と desc を持つ                                  |      |
+# | A18 | サイドバーのクリック後の現在地               | ブラウザ実測がスクロール後の同期を待ってクリックした項目に付くかを見る | 同じ行に並ぶ節・最下部の節 |
 #
 # B. 軸: スキルの文書と eval
 # | ID | 対象                    | 期待値                                             | 備考 |
@@ -388,6 +389,14 @@ def test_every_role_img_svg_has_title_and_desc() -> None:
     bare = [svg[:90] for svg in check_site._iter_svg_blocks(HTML) if 'role="img"' in svg and ("<title" not in svg or "<desc" not in svg)]
     assert bare == [], f"title/desc を欠く role=img の SVG: {bare}"
 
+
+def test_e2e_browser_script_checks_nav_current_after_click() -> None:
+    """A18: ブラウザ実測が各項目をクリックし、スクロール後の同期を待ってから現在地がその項目に付くかを見る（クリック直後はクリックの処理が付けるので、同期の後に読まないと位置で決め直す誤りが通る）。"""
+    assert '[...measureBehavior(), ...(await measureNav())]' in E2E_JS
+    assert 'check: "nav-current"' in E2E_JS
+    assert "await nextFrames(" in E2E_JS
+    # 滑らかなスクロールのままだと、待つ間にスクロールが終わらず途中の位置で読む。
+    assert "scroll-behavior: auto !important" in E2E_JS
 
 def test_skill_and_design_docs_describe_shadcn() -> None:
     """B1: SKILL.md と design.md が shadcn/ui の語彙で書かれている。"""
