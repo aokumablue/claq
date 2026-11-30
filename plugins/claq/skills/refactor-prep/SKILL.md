@@ -22,7 +22,7 @@ user-invocable: false
    4. 未コミットの変更が無ければ、既定ブランチ（`origin/HEAD`、無ければ `main`）との分岐点からの差分
 2. 分割: 同時に変える必要がある塊でグループにする。依存の薄いグループを先に処理する
 3. 依存の可視化: import・参照関係を確かめ、グループ間の依存順を `deps` に明示する（循環もそのまま残す）
-4. テストセットの確定: baseline（全体）・グループ単位・final gate（テスト + lint）
+4. テストセットの確定: baseline（全体のテスト + lint。final gate が既存の失敗を除いて比べるため、同じ種類を揃える）・グループ単位・final gate（テスト + lint）
 
 ## 出力
 
@@ -50,7 +50,7 @@ JSON 契約（`deps.from` / `deps.to` は `groups` 配列のインデックス�
   "groups": [["path/a.py"], ["path/b.py"]],
   "deps": [{"from": 1, "to": 0}],
   "tests": {
-    "baseline": ["python3 -m pytest -q"],
+    "baseline": ["python3 -m pytest -q", "<プロジェクトの linter コマンド>"],
     "group": ["python3 -m pytest -q tests/test_a.py", "python3 -m pytest -q tests/test_b.py"],
     "final": ["python3 -m pytest -q", "<プロジェクトの linter コマンド>"]
   }

@@ -149,8 +149,13 @@ collect_skill_create_inputs() {
     return 2
   fi
 
+  # git log の失敗（コミット 0 件・リポジトリ外）は非 0 で返す。続行すると fatal 行が履歴データとして /skill-gen へ渡る。
+  local history paths
+  history="$(git log -n "${commits}" --name-only --pretty=format:"%H|%s|%ad" --date=short)" || return $?
+  paths="$(git log -n "${commits}" --name-only --pretty=format:)" || return $?
+
   printf '%s\n' "# 最近のコミットとファイル変更"
-  git log -n "${commits}" --name-only --pretty=format:"%H|%s|%ad" --date=short
+  printf '%s\n' "${history}"
 
   printf '\n%s\n' "# ファイルごとのコミット頻度"
   # 空の `--pretty=format:` でコミット見出しを最初から出力しない。
@@ -159,5 +164,5 @@ collect_skill_create_inputs() {
   # docs/ conftest.py が消え、plugins/ scripts/ は残るため欠落に気づけず、
   # /skill-gen が誤った頻度表を受け取る）。出力しないものは選り分ける
   # 必要も無いので、残すフィルタは空行除去だけでよい。
-  git log -n "${commits}" --name-only --pretty=format: | grep -v "^$" | sort | uniq -c | sort -rn | head -20
+  printf '%s\n' "${paths}" | grep -v "^$" | sort | uniq -c | sort -rn | head -20
 }

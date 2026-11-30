@@ -32,6 +32,7 @@
 # | E1 | 数字以外・0・負・小数          | 2                                              |                         |
 # | E2 | 正整数 / 省略                  | 2 回の git log の両方に -n N / -n 200           | 片方だけ固定にしない    |
 # | E3 | 16 進数字で始まるパスを含む履歴 | 頻度表が全パスを数え、コミット見出しを混ぜない |                         |
+# | E4 | git log が失敗（コミット 0 件） | git の終了コードを返し、頻度表を出さない       | fatal 行を履歴として渡さない |
 #
 # F. 軸: claq-helpers.sh の本文
 # | ID | 規則                                            | 期待値 | 備考                    |
@@ -271,6 +272,21 @@ def test_collect_skill_create_inputs_frequency_table_lists_every_path_and_no_com
     assert "seed" not in frequency_section
     counted = [line.split(maxsplit=1)[1] for line in frequency_section.splitlines() if line.strip()]
     assert sorted(counted) == sorted(paths)
+
+
+@pytest.mark.parametrize("shell", ["bash", _ZSH])
+def test_collect_skill_create_inputs_propagates_git_log_failure(shell: str, tmp_path: Path) -> None:
+    """E4: コミットの無いリポジトリでは git の失敗を非 0 で返し、fatal 行を頻度表として出さない。"""
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q", str(repo)], check=True, capture_output=True)
+
+    result = _run(shell, f'. "{_HELPER}"', "collect_skill_create_inputs 5", cwd=repo, check=False)
+
+    assert (result.returncode != 0, "does not have any commits" in result.stderr, _FREQUENCY_HEADER in result.stdout) == (
+        True,
+        True,
+        False,
+    )
 
 
 def test_helpers_expose_no_unwatchdogged_background_runner() -> None:

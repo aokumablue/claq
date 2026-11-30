@@ -755,6 +755,10 @@ def _run_check(check: Callable[[], None]) -> bool:
         except AssertionError as error:
             print(f"FAIL {check.__name__}: {error}", file=sys.stderr)
             failed = True
+        except Exception as error:  # noqa: BLE001
+            # SKILL.md「FAIL の文面には直し方が書いてある」: 想定外の例外で実行を止めると後続の FAIL が出ない。
+            print(f"FAIL {check.__name__}: {type(error).__name__}: {error}", file=sys.stderr)
+            failed = True
         else:
             print(f"PASS {check.__name__}", file=sys.stderr)
     for warning in caught:
