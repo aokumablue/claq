@@ -15,6 +15,7 @@
 # | A8  | あり（Write）           | 判定不能                             | 兆候なし                                      | あり                     | exit 2 | 全文置換で今ある保護対象を消す           |
 # | A9  | あり（Write）           | 判定不能                             | 兆候なし                                      | なし                     | exit 0 |                                          |
 # | A10 | あり（Edit / MultiEdit / apply_patch） | 判定不能              | 兆候なし                                      | -（Write 以外は見ない）  | exit 0 |                                          |
+# | A11 | -（deny の理由文）       | -                                    | -                                             | -                        | 保護区分に test を含めて名指す | [tool.pytest] 等も保護対象のため |
 #
 # B. 関数: claq.hooks.conditional_protection._editable_text
 # | ID | ツール                   | コンテナ                                     | 期待値                         | 備考                                 |
@@ -254,6 +255,16 @@ def test_conditional_protection(
         (tmp_path / payload["tool_input"]["file_path"]).write_text(disk, encoding="utf-8")
 
     assert _run("config_protection", payload, monkeypatch) == expected
+
+
+def test_block_messages_name_test_settings_as_protected() -> None:
+    """A11: deny の理由文は保護区分に test を含める（[tool.pytest] を止めたのに lint/format/coverage だけを挙げない）。"""
+    messages = (
+        conditional_protection._conditional_blocked_message("pyproject.toml"),
+        conditional_protection._unverifiable_conditional_message("pyproject.toml"),
+    )
+
+    assert all("lint/format/test/coverage" in message for message in messages)
 
 
 @pytest.mark.parametrize(

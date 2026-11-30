@@ -227,7 +227,7 @@ def _text_has_protected_signal(text: str, file_name: str) -> bool:
         file_name: 判定対象のファイル名（basename）。
 
     Returns:
-        lint/format/coverage 設定を弱めうる兆候があれば True。
+        lint/format/test/coverage 設定を弱めうる兆候があれば True。
     """
     # ファイル別分岐も畳んだ名前で選ぶ（``Package.json`` を専用のキー照合へ落とすため）。
     folded_name = normalize_protected_name(file_name)
@@ -249,7 +249,7 @@ def _conditional_blocked_message(file_name: str) -> str:
     """
     return (
         f"BLOCKED: The change to {file_name} appears to touch a protected setting "
-        "(a lint/format/coverage section or key). "
+        "(a lint/format/test/coverage section or key). "
         f"Fix the source code to satisfy the rules instead of weakening the config. {ASK_USER_INSTEAD}"
     )
 
@@ -265,7 +265,7 @@ def _unverifiable_conditional_message(file_name: str) -> str:
     """
     return (
         f"BLOCKED: Could not determine the content of the change to {file_name} "
-        "(a file that may contain protected configuration: lint/format/coverage settings or "
+        "(a file that may contain protected configuration: lint/format/test/coverage settings or "
         "git hook keys). Refusing an unverifiable write rather than risking a silent config weakening."
     )
 
