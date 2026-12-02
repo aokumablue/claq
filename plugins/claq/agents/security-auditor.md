@@ -54,7 +54,7 @@ tools: Read, Grep, Glob
 ## 出力形式
 
 - 先頭に `監査対象: <スコープ>` を 1 行書く
-- 指摘は severity 付きの 3 分類見出しに分ける
+- 指摘は severity 付きの 3 分類見出し（`### BLOCKER (CRITICAL|HIGH)` / `### WARNING (MEDIUM|LOW)` / `### INFO`）に分ける。`reviewer` と同じ見出しにする（呼び出し元が両方の報告を同じ形で読むため）
 - 各指摘は「[深刻度] ファイルパス:行 — 内容 — 修正方針」の 1 行で書く（深刻度は CRITICAL / HIGH / MEDIUM / LOW / INFO）
 - BLOCKER の行は、内容の欄を「攻撃者 → 入口 → 得るもの」で書く
 - 修正方針は置き換え先の API・構文を名指す（例: パラメータ化クエリ）
@@ -65,6 +65,9 @@ tools: Read, Grep, Glob
 ### BLOCKER (CRITICAL|HIGH)
 [CRITICAL] path/to/file:42 — 未認証の HTTP client → `/search?q=` → SQL 文字列連結で全テーブルを読み出す — パラメータ化クエリに変える
 [HIGH] path/to/file:88 — 他ユーザー → コメント本文 → `|safe` 付きの出力で閲覧者のセッションで任意スクリプト実行 — `|safe` を外す
+
+### WARNING (MEDIUM|LOW)
+[MEDIUM] path/to/file:120 — ログイン失敗の応答が「ユーザーが存在しない」と「パスワード違い」で異なる（得るものは登録済みアドレスの列挙だけ） — 両方を同じ文言と状態コードにする
 
 ### INFO
 [INFO] path/to/file:31 — 到達経路なし: 設定ファイルのパス検査（書けるのはローカル開発者本人だけ） — 対応不要

@@ -14,6 +14,7 @@
 # | A9  | claq:security-auditor を起動する定義                     | Bash を持たない子へ監査対象を依頼文で渡す               | 満たす |                                   |
 # | A10 | `../` の md 参照を持つ command                           | 基準ディレクトリの求め方を書く                          | 満たす |                                   |
 # | A11 | command が起動する・モデルが自ら起動する fork の skill   | background: false を持つ                                | 満たす | 結果が次の手順を決める            |
+# | A12 | reviewer と security-auditor の出力形式                  | 3 分類見出し（BLOCKER / WARNING / INFO）を同じ文字列で書く | 満たす | 呼び出し元が両方を同じ形で読む    |
 
 """agents/skills/commands の定義どうしで一致していなければならない文言・一覧を検証する構造テスト。
 
@@ -218,3 +219,13 @@ def test_forked_skills_invoked_by_commands_run_in_foreground() -> None:
         if frontmatter.get("context") == "fork" and frontmatter.get("background") is not False
     ]
     assert not missing, "fork の skill に background: false が無い:\n" + "\n".join(missing)
+
+
+def test_reviewer_and_auditor_share_severity_headings() -> None:
+    """A12: reviewer と security-auditor の出力形式は、3 分類見出しを同じ文字列で書く（片方に見出しの名前が無いと、子が独自の見出しを作る）。"""
+    headings = {
+        name: re.findall(r"^### (?:BLOCKER|WARNING|INFO).*$", (_ROOT / "agents" / f"{name}.md").read_text(encoding="utf-8"), re.M)
+        for name in ("reviewer", "security-auditor")
+    }
+    assert headings["reviewer"] == ["### BLOCKER (CRITICAL|HIGH)", "### WARNING (MEDIUM|LOW)", "### INFO"]
+    assert headings["security-auditor"] == headings["reviewer"]
