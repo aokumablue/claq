@@ -91,6 +91,7 @@
 # | I3 | ホスト設定                      | フック制御の文言                     |      |
 # | I4 | 内容次第で保護するファイル      | Edit / Write を案内                  |      |
 # | I5 | それ以外（linter 設定・実行中のプラグイン） | `blocked_message_for_file`  |      |
+# | I6 | 内容次第で保護するファイル      | Edit / Write が止める範囲を Write 側の BLOCK 文面と同じ語で書く | 弱める変更だけを止めると約束しない |
 #
 # J. 関数: claq.hooks.bash_config_protection.main
 # | ID  | stdin                                         | 期待 exit | 備考                                       |
@@ -691,6 +692,17 @@ def test_malformed_fallback_covers_destructive_verbs(raw_input: str, denied: boo
 def test_blocked_message_is_chosen_by_display_name(display: str, fragment: str) -> None:
     """I1, I2, I3, I4, I5: 表示名ごとに、その保護理由に合う文言を選ぶ。"""
     assert fragment in bash_config_protection._blocked_message(display)
+
+
+def test_conditional_bash_message_matches_write_side_scope() -> None:
+    """I6: Bash の案内文は、Edit / Write が止める範囲を Write 側の BLOCK 文面と同じ語で書く（案内どおり Write にして止められる食い違いを防ぐ）。"""
+    from claq.hooks import conditional_protection
+
+    scope = "a lint/format/test/coverage section or key"
+    message = bash_config_protection._blocked_message("pyproject.toml")
+    assert scope in conditional_protection._conditional_blocked_message("pyproject.toml")
+    assert scope in message
+    assert "weaken" not in message
 
 
 def test_main_blocks_when_stdin_is_unreadable(

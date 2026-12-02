@@ -694,7 +694,8 @@ def _blocked_conditional_file_message(display_name: str) -> str:
 
     `blocked_message_for_file` は linter 設定を弱める変更向けの文言で、版上げ・依存追加のような
     正当な変更まで「利用者に頼め」と読ませ、package-upgrade / loop-dev を止めてしまう。Edit/Write は
-    書込み内容を検査して正当な変更を通すため、その経路を案内する。
+    書込み内容を検査して正当な変更を通すため、その経路を案内する。止める範囲は Write 側の BLOCK
+    文面と同じ語で書く（「弱める変更だけ」と書くと、案内どおり Write にしてテスト節で止められる）。
 
     Args:
         display_name: ブロックされたファイルの表示名。
@@ -706,7 +707,8 @@ def _blocked_conditional_file_message(display_name: str) -> str:
         f"[Hook] BLOCKED: Writing to {display_name} via Bash is not allowed, because the "
         "hook cannot inspect what a shell command writes. Use the Edit or Write tool instead: "
         "it inspects the new content and allows ordinary changes such as version bumps and "
-        "dependency edits, blocking only changes that weaken linter/formatter or hook settings."
+        "dependency edits, blocking only changes that touch a lint/format/test/coverage section "
+        "or key, or hook settings (ask the user to make those)."
     )
 
 
