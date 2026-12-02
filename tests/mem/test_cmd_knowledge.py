@@ -67,10 +67,11 @@
 # G. 関数: claq.mem.cmd_knowledge.handle_show（find_knowledge を含む）
 # | ID | カード                         | 期待値                                 | 備考                     |
 # |----|--------------------------------|----------------------------------------|--------------------------|
-# | G1 | global に 1 件                 | body を含む全項目                      | repo に無ければ global   |
+# | G1 | global に 1 件                 | body・source_ref・superseded_by・created_at を含む全項目 | repo に無ければ global   |
 # | G2 | repo と global に同じ key      | repo 側                                |                          |
-# | G3 | body・domain が空              | 「-」                                  |                          |
+# | G3 | body・domain・source_ref が空、置き換えなし | 「-」                     |                          |
 # | G4 | 無い                           | 「知識が見つかりません」、1            |                          |
+# | G5 | forget --superseded-by で置き換え済み | superseded_by に後継の key       | DB の id ではなく key で示す |
 #
 # H. 関数: claq.mem.cmd_knowledge.handle_promote
 # | ID | 状況                          | 期待値                                                        | 備考                                                   |
@@ -599,10 +600,12 @@ class TestShow:
             body="パイプ先の失敗を拾う",
             domain="testing",
             confidence=0.9,
+            source_ref="docs/shell.md",
         )
         stdout, _stderr, exit_code = _run_cli(monkeypatch, tmp_path, ["show", "pipefail"])
         assert exit_code == 0
         fields = dict(line.split(": ", 1) for line in stdout.splitlines())
+        assert fields.pop("created_at")
         assert fields.pop("updated_at")
         assert fields == {
             "key": "pipefail",
@@ -615,6 +618,8 @@ class TestShow:
             "confidence": "0.90",
             "status": "active",
             "source": "agent",
+            "source_ref": "docs/shell.md",
+            "superseded_by": "-",
         }
 
     def test_repo_scope_wins_over_global(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -633,10 +638,21 @@ class TestShow:
         stdout, _stderr, _exit = _run_cli(monkeypatch, tmp_path, ["show", "bare"])
         assert "body: -" in stdout
         assert "domain: -" in stdout
+        assert "source_ref: -" in stdout
+        assert "superseded_by: -" in stdout
 
     def test_missing_key_returns_1(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """G4: 該当が無ければ stderr 1 行と exit_code=1。"""
         assert _run_cli(monkeypatch, tmp_path, ["show", "nope"]) == ("", "知識が見つかりません: nope\n", 1)
+
+    def test_superseded_card_names_successor_key(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """G5: forget --superseded-by で置き換えたカードは、superseded_by に後継の key を出す。"""
+        _seed(tmp_path, key="old-card", title="old")
+        _seed(tmp_path, key="new-card", title="new")
+        assert _run_cli(monkeypatch, tmp_path, ["forget", "old-card", "--superseded-by", "new-card"])[2] == 0
+        stdout, _stderr, _exit = _run_cli(monkeypatch, tmp_path, ["show", "old-card"])
+        assert "superseded_by: new-card" in stdout
+        assert "status: archived" in stdout
 
 
 class TestPromote:

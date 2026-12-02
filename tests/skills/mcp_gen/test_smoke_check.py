@@ -96,7 +96,7 @@
 # | M4 | SDK の版の警告がある                         | 最後に WARN、終了コードは変えない                   |      |
 # | M5 | 検査が SmokeWarning と別の警告を出す         | SmokeWarning は WARN 行、別の警告は showwarning へ  |      |
 # | M6 | CHECKS                                       | 設定の検査以外の全ての検査を含む                    |      |
-# | M7 | 検査が AssertionError 以外の例外で落ちる     | その検査を「FAIL 名: 型: 内容（発生箇所 file:line 行）」と調べ方の行で表示し、残りを続けて 1 | SKILL.md の「FAIL の文面には直し方」 |
+# | M7 | 検査が AssertionError 以外の例外で落ちる     | その検査を「FAIL 名: 型: 内容（発生箇所 file:line 行）」と直す先・traceback で表示し、残りを続けて 1 | 生成先に無い道具（pytest）を案内しない |
 #
 # N. 関数: smoke_check._exchange・_stop・_read_result（サーバとの入出力。偽のプロセスで確かめる）
 # | ID | 状況                                                    | 期待値                                              | 備考                         |
@@ -121,7 +121,8 @@
 # |----|-------------------------------------------------------|------------------------------|-------------------------|
 # | P1 | 仕様どおり（INVALID_TOOL も公開）                     | 通る                         |                         |
 # | P2 | INVALID_TOOL を設定しない                             | 公開を確かめない             | `if cfg.INVALID_TOOL`   |
-# | P3 | 版が無い・ツールが空・INVALID_TOOL が未公開・ttlMs 0・cacheScope が不正・順序が揺れる・isError・structured が違う | 落とす | 各 assert |
+# | P3 | 版が無い・ツールが空・INVALID_TOOL が未公開・ttlMs 0・cacheScope が不正・順序が揺れる・isError | 落とす | 各 assert |
+# | P4 | structuredContent が HAPPY_EXPECTED_STRUCTURED と違う | 設定名・期待値・実際の値・直す先を書いて落とす | SKILL.md の「FAIL の文面には直し方」 |
 #
 # Q. 関数: smoke_check.test_unknown_argument_is_rejected
 # | ID | 結果                              | 期待値   | 備考 |
@@ -531,8 +532,10 @@ def test_main_reports_unexpected_exception_and_continues(monkeypatch: pytest.Mon
     assert lines[0] == "PASS test_settings_are_known"
     assert lines[1] == f"FAIL crashing: KeyError: 'structuredContent'（test_smoke_check.py:{raised_at} raise KeyError(\"structuredContent\")）"
     assert "smoke_config.py" in lines[2]
-    assert "`.venv/bin/pytest smoke_check.py -k crashing -l`" in lines[2]
-    assert lines[3:] == ["PASS passing"]
+    assert "pytest" not in "\n".join(lines)
+    assert lines[3] == "  Traceback (most recent call last):"
+    assert lines[-2] == "  KeyError: 'structuredContent'"
+    assert lines[-1] == "PASS passing"
 
 
 class _Pipe:
@@ -735,9 +738,8 @@ def test_protocol_surface_passes(monkeypatch: pytest.MonkeyPatch, settings: dict
         ({"tools__cacheScope": "shared"}, "shared"),
         ({"again__tools": [{"name": "bad"}, {"name": "t"}]}, "順序が決定的ではありません"),
         ({"call__isError": True}, "isError"),
-        ({"call__structuredContent": {"v": 2}}, "'v': 2"),
     ],
-    ids=["P3-version", "P3-no-tools", "P3-invalid-unpublished", "P3-ttl-zero", "P3-cache-scope", "P3-unstable-order", "P3-is-error", "P3-structured"],
+    ids=["P3-version", "P3-no-tools", "P3-invalid-unpublished", "P3-ttl-zero", "P3-cache-scope", "P3-unstable-order", "P3-is-error"],
 )
 def test_protocol_surface_failures(monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], message: str) -> None:
     """P3: 版・ツールの公開・キャッシュヒント・一覧の順序・呼び出しの結果のどれかが仕様と違えば落とす。"""
@@ -745,6 +747,19 @@ def test_protocol_surface_failures(monkeypatch: pytest.MonkeyPatch, changes: dic
     _serving(module, monkeypatch, _surface(**changes))
     with pytest.raises(AssertionError, match=message):
         module.test_protocol_surface()
+
+
+def test_protocol_surface_names_expected_structured_content(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P4: structuredContent が期待と違えば、設定名・期待値・実際の値・直す先を書いて落とす。"""
+    module = _load_smoke_check(monkeypatch, _SURFACE_SETTINGS)
+    _serving(module, monkeypatch, _surface(call__structuredContent={"v": 2}))
+    with pytest.raises(AssertionError) as raised:
+        module.test_protocol_surface()
+    message = str(raised.value)
+    assert "HAPPY_EXPECTED_STRUCTURED" in message
+    assert f"期待: {module.cfg.HAPPY_EXPECTED_STRUCTURED!r}" in message
+    assert "実際: {'v': 2}" in message
+    assert "server.py" in message and "smoke_config.py" in message
 
 
 @pytest.mark.parametrize(

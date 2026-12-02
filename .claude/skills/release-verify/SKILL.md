@@ -204,6 +204,11 @@ mkdir -p "$CLAQ_DATA_PATH"
 
 検証後は `rm -rf "$CLAQ_DATA_PATH"` で消す。
 
+隔離が届かない経路が 2 つある。起動の前に依頼文で手当てし、検証後に実データを確かめる。
+
+- `context: fork` のスキル（learn・search 等）は、呼び出し側の Bash で `export` した `CLAQ_DATA_PATH` を引き継がない。依頼文に「Bash を呼ぶたびに先頭で `export CLAQ_DATA_PATH=...` を実行する」と書く
+- checkpoint は `CLAQ_DATA_PATH` を見ず、`~/.claq/session-data/` に書く。loop-dev を起動した後は、そこに増えた `checkpoint-<当日>-*.md` を消す
+
 隔離が効いた証跡は、実 DB（`~/.claq/mem.db`）の `knowledge` / `sessions` / `repos` の行数が変わっていないことで示す。
 mtime は判定に使わない（WAL のチェックポイントは読み取り専用の `search` でも本体ファイルの mtime を動かす）。
 

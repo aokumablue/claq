@@ -153,6 +153,7 @@ eval-workflow §4 の集約結果。`<workspace>/iteration-<N>/benchmark.json` �
   - `notes`: その run の補足（計測できなかった値の理由など）
 - `run_summary`: 構成ごとの統計
   - `with_skill` と使用したベースライン（`without_skill` または `old_skill`）: それぞれ `pass_rate`/`time_seconds`/`tokens` の `mean` と `stddev`
+    - run が 1 件の構成の `stddev` は `null` にする（1 件からばらつきは測れない。`0.0` にすると「ばらつきなし」の実測値と区別できず、/skill-gen の完了ゲートが欠測の 0 埋めとして止める）
   - `delta`: `"+0.50"` などの差分文字列
 - `notes`: bench-analyzer（`benchmark_analysis`）が返す文字列配列
 

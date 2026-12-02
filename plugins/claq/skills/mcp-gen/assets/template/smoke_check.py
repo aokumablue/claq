@@ -459,7 +459,11 @@ def test_protocol_surface() -> None:
     call = responses[3]["result"]
     assert call["resultType"] == "complete", call
     assert call.get("isError") is not True, call
-    assert call["structuredContent"] == cfg.HAPPY_EXPECTED_STRUCTURED, call
+    assert call["structuredContent"] == cfg.HAPPY_EXPECTED_STRUCTURED, (
+        f"{cfg.HAPPY_TOOL} の structuredContent が HAPPY_EXPECTED_STRUCTURED と違います。"
+        f"期待: {cfg.HAPPY_EXPECTED_STRUCTURED!r} / 実際: {call['structuredContent']!r}。"
+        "server.py の戻り値か、smoke_config.py の期待値の誤っているほうを直してください"
+    )
 
 
 def _assert_tool_follows_design(tool: dict) -> None:
@@ -740,19 +744,22 @@ def _unexpected_failure(name: str, error: Exception) -> str:
 
     AssertionError の文面は検査が書いた直し方だが、想定外の例外の文面
     （`KeyError: 'structuredContent'` など）だけでは、どの行で何が想定と違ったのかを追えない。
+    traceback はここで出す（生成先の依存に pytest は無く、pytest で見直す案内は実行できない）。
 
     Args:
         name: 落ちた検査の名前。
         error: 検査が投げた例外。
 
     Returns:
-        FAIL 行と、調べ方を書いた行。
+        FAIL 行・直す先を書いた行・字下げした traceback。
     """
     frame = traceback.extract_tb(error.__traceback__)[-1]
     return (
         f"FAIL {name}: {type(error).__name__}: {error}（{Path(frame.filename).name}:{frame.lineno} {frame.line}）\n"
         "  想定外の例外です。サーバの応答か smoke_config.py の値が、検査の想定と違う形をしています。"
-        f"traceback と局所変数（受け取った応答を含む）は `.venv/bin/pytest smoke_check.py -k {name} -l` で見られます"
+        "下の traceback の最後の行が、想定と違った箇所です\n"
+        + "  "
+        + "".join(traceback.format_exception(error)).rstrip("\n").replace("\n", "\n  ")
     )
 
 

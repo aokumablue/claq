@@ -334,6 +334,7 @@ def handle_show(settings: Settings, args: CommandArgs) -> None:
     """
     with Database(settings.db_path) as db:
         found = find_knowledge(db, args.positionals[0])
+        successor = db.get_knowledge_key_by_id(found.superseded_by) if found.superseded_by is not None else "-"
     for label, value in (
         ("key", found.key),
         ("scope", found.scope),
@@ -345,6 +346,9 @@ def handle_show(settings: Settings, args: CommandArgs) -> None:
         ("confidence", f"{found.confidence:.2f}"),
         ("status", found.status),
         ("source", found.source),
+        ("source_ref", found.source_ref or "-"),
+        ("superseded_by", successor),
+        ("created_at", found.created_at),
         ("updated_at", found.updated_at),
     ):
         print(f"{label}: {value}")

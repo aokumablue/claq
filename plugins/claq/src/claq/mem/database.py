@@ -246,6 +246,19 @@ class Database:
         ).fetchone()
         return Knowledge.from_row(row) if row else None
 
+    def get_knowledge_key_by_id(self, knowledge_id: int) -> str:
+        """``superseded_by`` が指す知識カードの key を引く（id ではなく人が読める形で示すため）。
+
+        ``superseded_by`` は外部キー（``ON DELETE SET NULL``）なので、値がある間は指す行が必ずある。
+
+        Args:
+            knowledge_id: ``superseded_by`` に入っている知識カードの id。
+
+        Returns:
+            その id の key。
+        """
+        return self.conn.execute("SELECT key FROM knowledge WHERE id = ?", (knowledge_id,)).fetchone()["key"]
+
     def list_knowledge(self, scope: str, status: str, repo_id: str | None = None) -> list[Knowledge]:
         """スコープと status が一致する知識カードを更新の新しい順に返す。
 
