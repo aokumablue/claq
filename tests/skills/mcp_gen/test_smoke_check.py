@@ -121,8 +121,9 @@
 # |----|-------------------------------------------------------|------------------------------|-------------------------|
 # | P1 | 仕様どおり（INVALID_TOOL も公開）                     | 通る                         |                         |
 # | P2 | INVALID_TOOL を設定しない                             | 公開を確かめない             | `if cfg.INVALID_TOOL`   |
-# | P3 | 版が無い・ツールが空・INVALID_TOOL が未公開・ttlMs 0・cacheScope が不正・順序が揺れる・isError | 落とす | 各 assert |
+# | P3 | 版が無い・ツールが空・INVALID_TOOL が未公開・ttlMs 0・cacheScope が不正・順序が揺れる | 落とす | 各 assert |
 # | P4 | structuredContent が HAPPY_EXPECTED_STRUCTURED と違う | 設定名・期待値・実際の値・直す先を書いて落とす | SKILL.md の「FAIL の文面には直し方」 |
+# | P5 | HAPPY_TOOL の呼び出しが isError                       | ツール名・エラー文・直す先（HAPPY_ARGS / server.py）を書いて落とす | SKILL.md の「FAIL の文面には直し方」 |
 #
 # Q. 関数: smoke_check.test_unknown_argument_is_rejected
 # | ID | 結果                              | 期待値   | 備考 |
@@ -135,6 +136,7 @@
 # |----|--------------------------------------------|----------|------|
 # | R1 | structuredContent の詰めた JSON・予算内    | 通る     |      |
 # | R2 | 字下げ付き / 予算超え                      | 落とす   |      |
+# | R3 | HAPPY_TOOL の呼び出しが isError            | P5 と同じ文面で落とす | 想定外例外（KeyError）にしない |
 #
 # S. 関数: smoke_check.test_tool_error_reaches_the_model
 # | ID | 応答                                                         | 期待値 | 備考                         |
@@ -737,9 +739,8 @@ def test_protocol_surface_passes(monkeypatch: pytest.MonkeyPatch, settings: dict
         ({"tools__ttlMs": 0}, "cache_hints が効いていません"),
         ({"tools__cacheScope": "shared"}, "shared"),
         ({"again__tools": [{"name": "bad"}, {"name": "t"}]}, "順序が決定的ではありません"),
-        ({"call__isError": True}, "isError"),
     ],
-    ids=["P3-version", "P3-no-tools", "P3-invalid-unpublished", "P3-ttl-zero", "P3-cache-scope", "P3-unstable-order", "P3-is-error"],
+    ids=["P3-version", "P3-no-tools", "P3-invalid-unpublished", "P3-ttl-zero", "P3-cache-scope", "P3-unstable-order"],
 )
 def test_protocol_surface_failures(monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], message: str) -> None:
     """P3: 版・ツールの公開・キャッシュヒント・一覧の順序・呼び出しの結果のどれかが仕様と違えば落とす。"""
@@ -760,6 +761,18 @@ def test_protocol_surface_names_expected_structured_content(monkeypatch: pytest.
     assert f"期待: {module.cfg.HAPPY_EXPECTED_STRUCTURED!r}" in message
     assert "実際: {'v': 2}" in message
     assert "server.py" in message and "smoke_config.py" in message
+
+
+def test_protocol_surface_names_failing_happy_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P5: HAPPY_TOOL の呼び出しが isError なら、ツール名・エラー文・直す先を書いて落とす。"""
+    module = _load_smoke_check(monkeypatch, _SURFACE_SETTINGS)
+    _serving(module, monkeypatch, _surface(call__isError=True, call__content=[{"type": "text", "text": "price が読めません"}]))
+    with pytest.raises(AssertionError) as raised:
+        module.test_protocol_surface()
+    message = str(raised.value)
+    assert f"{module.cfg.HAPPY_TOOL} を HAPPY_ARGS で呼ぶとエラーが返りました" in message
+    assert "price が読めません" in message
+    assert "HAPPY_ARGS" in message and "server.py" in message
 
 
 @pytest.mark.parametrize(
@@ -796,6 +809,14 @@ def test_text_mirror_check(monkeypatch: pytest.MonkeyPatch, text: str, limit: in
     else:
         with pytest.raises(AssertionError, match=message):
             module.test_text_mirrors_structured_content()
+
+
+def test_text_mirror_check_names_failing_happy_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R3: HAPPY_TOOL の呼び出しが isError なら、想定外例外ではなく P5 と同じ文面で落とす。"""
+    module = _load_smoke_check(monkeypatch, _MINIMAL_SETTINGS)
+    _serving(module, monkeypatch, [_text_result("price が読めません", isError=True)])
+    with pytest.raises(AssertionError, match="を HAPPY_ARGS で呼ぶとエラーが返りました: 'price が読めません'"):
+        module.test_text_mirrors_structured_content()
 
 
 _ERROR_SETTINGS = {**_MINIMAL_SETTINGS, "INVALID_TOOL": "items_get", "INVALID_EXPECTED_MESSAGE": "item-"}
