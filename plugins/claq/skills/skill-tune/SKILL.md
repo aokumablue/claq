@@ -119,7 +119,7 @@ user-invocable: true
 2. 終了時に下記レポート構造で返答する。
 
 ## レポート構造
-- 成果物: <生成物 or 実行結果サマリ>
+- 成果物: <生成したファイルのパス。ファイルにしない成果物は全文を貼る。要約しない（要件達成は指示側が成果物そのものから判定するため）>
 - フェーズ別の詰まり: Understanding / Planning / Execution / Formatting の各フェーズに OK / stuck / skipped。stuck と skipped には、指示のどの箇所が原因かを1行で添える（全て OK なら `all OK` の1行）
 - 不明瞭点: 各項目を Issue / Cause / General Fix Rule の3行で
 - 裁量補完: 指示で決まっておらず自分の判断で埋めた箇所
