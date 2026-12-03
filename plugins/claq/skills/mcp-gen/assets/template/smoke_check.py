@@ -425,6 +425,20 @@ def _read_result(process: subprocess.Popen) -> dict:
     raise AssertionError(f"応答が返りませんでした。stderr:\n{_stderr_tail(process)}")
 
 
+def _assert_happy_call_succeeded(result: dict) -> None:
+    """HAPPY_TOOL を HAPPY_ARGS で呼んだ結果がエラーでないことを確かめる。
+
+    生の result だけを出すと、直す先が設定（HAPPY_ARGS）かサーバかを読み取れない。
+
+    Args:
+        result: `tools/call` の result オブジェクト。
+    """
+    assert result.get("isError") is not True, (
+        f"{cfg.HAPPY_TOOL} を HAPPY_ARGS で呼ぶとエラーが返りました: {_text(result)!r}。"
+        "smoke_config.py の HAPPY_ARGS を正常に処理される引数にするか、server.py の処理の誤りを直してください"
+    )
+
+
 def test_protocol_surface() -> None:
     """server/discover・tools/list・tools/call が 2026-07-28 の形で応答すること。"""
     responses = _exchange(
@@ -458,7 +472,7 @@ def test_protocol_surface() -> None:
 
     call = responses[3]["result"]
     assert call["resultType"] == "complete", call
-    assert call.get("isError") is not True, call
+    _assert_happy_call_succeeded(call)
     assert call["structuredContent"] == cfg.HAPPY_EXPECTED_STRUCTURED, (
         f"{cfg.HAPPY_TOOL} の structuredContent が HAPPY_EXPECTED_STRUCTURED と違います。"
         f"期待: {cfg.HAPPY_EXPECTED_STRUCTURED!r} / 実際: {call['structuredContent']!r}。"
@@ -515,6 +529,7 @@ def test_unknown_argument_is_rejected() -> None:
 def test_text_mirrors_structured_content() -> None:
     """text が structuredContent と同じ内容の詰めた JSON で、予算内に収まること。"""
     result = _exchange([_call(1, cfg.HAPPY_TOOL, cfg.HAPPY_ARGS)])[1]["result"]
+    _assert_happy_call_succeeded(result)
     expected = json.dumps(result["structuredContent"], ensure_ascii=False, separators=(",", ":"))
     assert _text(result) == expected, f"text が structuredContent の詰めた JSON ではありません: {_text(result)!r}"
     assert len(expected) <= cfg.MAX_RESULT_CHARS, f"結果が {len(expected)} 文字あります（上限 {cfg.MAX_RESULT_CHARS}）"

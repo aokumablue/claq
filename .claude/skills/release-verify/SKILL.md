@@ -208,6 +208,7 @@ mkdir -p "$CLAQ_DATA_PATH"
 
 - `context: fork` のスキル（learn・search 等）は、呼び出し側の Bash で `export` した `CLAQ_DATA_PATH` を引き継がない。依頼文に「Bash を呼ぶたびに先頭で `export CLAQ_DATA_PATH=...` を実行する」と書く
 - checkpoint は `CLAQ_DATA_PATH` を見ず、`~/.claq/session-data/` に書く。loop-dev を起動した後は、そこに増えた `checkpoint-<当日>-*.md` を消す
+  - 依頼文には「`CLAQ_DATA_PATH` は mem.db の場所だけを変える」とも書く（書かないと子が checkpoint の保存先と loop-audit の読み先まで `$CLAQ_DATA_PATH/session-data` に読み替え、loop-audit が実データを 1 件も読まずに集計する）
 
 隔離が効いた証跡は、実 DB（`~/.claq/mem.db`）の `knowledge` / `sessions` / `repos` の行数が変わっていないことで示す。
 mtime は判定に使わない（WAL のチェックポイントは読み取り専用の `search` でも本体ファイルの mtime を動かす）。
