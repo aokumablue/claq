@@ -133,8 +133,13 @@ def _send(process: subprocess.Popen, request: dict) -> None:
         process: 起動済みのサーバプロセス。
         request: 送信する JSON-RPC リクエスト。
     """
-    process.stdin.write(json.dumps(request) + "\n")
-    process.stdin.flush()
+    # 起動直後に落ちたサーバ（mcp 未導入など）へ書くと pipe が壊れる。ここで例外にすると、原因を
+    # 名指しする stderr の検査へ届かないので、失敗は応答の欠落として読み取り側に書かせる。
+    try:
+        process.stdin.write(json.dumps(request) + "\n")
+        process.stdin.flush()
+    except BrokenPipeError:
+        return
 
 
 def _stop(process: subprocess.Popen) -> None:
@@ -143,7 +148,11 @@ def _stop(process: subprocess.Popen) -> None:
     Args:
         process: 起動済みのサーバプロセス。
     """
-    process.stdin.close()
+    # 壊れた pipe は、閉じるときに溜まった分を流そうとして再び BrokenPipeError になる
+    try:
+        process.stdin.close()
+    except BrokenPipeError:
+        pass
     try:
         process.wait(timeout=10)
     except subprocess.TimeoutExpired:

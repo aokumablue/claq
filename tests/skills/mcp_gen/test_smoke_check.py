@@ -107,8 +107,11 @@
 # | N4 | サーバが 10 秒で終わらない                              | kill する                                           | TimeoutExpired               |
 # | N5 | _read_result の stdout に空行の後の応答                 | 最初の応答の result                                 |                              |
 # | N6 | _read_result の stdout が応答なしで閉じる               | 終了の調べる先（時間切れは書かない）と stderr を書いて落とす | `for line in`        |
-# | N8 | 応答が足りないまま stdout が閉じる（サーバが終了）      | 時間切れまで待たずにすぐ落ちる                      | `reader.join`        |
 # | N7 | _read_result の stdout が閉じも返りもしない             | 時間切れの調べる先を書いて落とす（stderr は読まない） | `thread.is_alive()`  |
+# | N8 | 応答が足りないまま stdout が閉じる（サーバが終了）      | 時間切れまで待たずにすぐ落ちる                      | `reader.join`        |
+# | N9 | _send の stdin が壊れている（サーバが先に終了）         | 例外にせず戻る（失敗は応答の欠落として読み取り側が書く） | `BrokenPipeError`    |
+# | N10 | _stop の stdin を閉じるとき壊れている                   | 例外にせず、終了を待って終わる                      | `BrokenPipeError`    |
+# | N11 | 起動直後に mcp を import できず落ちたサーバへ書く       | BrokenPipe を漏らさず、mcp 未導入を名指しして落とす | `_assert_server_has_mcp` |
 #
 # O. 関数: smoke_check.elicit_round_trip
 # | ID | 事前呼び出し・1 往復目・応答                             | 期待値                                                     | 備考                        |
@@ -552,17 +555,22 @@ class _Pipe:
         """記録を空にする。"""
         self.written: list[str] = []
         self.closed = False
+        self.broken = False
 
     def write(self, text: str) -> None:
-        """書いた文字列を記録する。"""
+        """書いた文字列を記録する（broken なら読み手が居ない pipe として壊れる）。"""
+        if self.broken:
+            raise BrokenPipeError
         self.written.append(text)
 
     def flush(self) -> None:
         """何もしない（書いた時点で記録済み）。"""
 
     def close(self) -> None:
-        """閉じたことを記録する。"""
+        """閉じたことを記録する（broken なら溜まった分を流そうとして壊れる）。"""
         self.closed = True
+        if self.broken:
+            raise BrokenPipeError
 
 
 class _FakeProcess:
@@ -619,16 +627,6 @@ def test_exchange_fails_when_replies_are_missing(smoke_check: types.ModuleType, 
     assert str(raised.value).endswith(f"{smoke_check.EXITED_HINT}\n{smoke_check.TIMEOUT_HINT}\nstderr:\nboom")
 
 
-def test_exchange_fails_fast_when_server_exits(smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    """N8: 応答が足りないまま stdout が閉じたら（サーバが終了）、時間切れまで待たずにすぐ落ちる。"""
-    _spawning(smoke_check, monkeypatch, _FakeProcess([_reply(1, {})], stderr="boom"))
-    monkeypatch.setattr(smoke_check, "RESPONSE_TIMEOUT_SECONDS", 60.0)
-    started = time.monotonic()
-    with pytest.raises(AssertionError, match=r"1/2 件しか返りませんでした。"):
-        smoke_check._exchange([smoke_check._request(1, "a"), smoke_check._request(2, "b")])
-    assert time.monotonic() - started < 5
-
-
 def test_exchange_names_missing_mcp_first(smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     """N3: サーバが mcp を import できずに死んだら、件数の失敗より先に起動した interpreter を名指しする。"""
     _spawning(smoke_check, monkeypatch, _FakeProcess([], stderr="ModuleNotFoundError: No module named 'mcp'"))
@@ -677,6 +675,44 @@ def test_read_result_fails_when_server_never_replies(smoke_check: types.ModuleTy
         release.set()
     assert str(raised.value).endswith(smoke_check.TIMEOUT_HINT)
     assert "stderr" not in str(raised.value)
+
+
+def test_exchange_fails_fast_when_server_exits(smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """N8: 応答が足りないまま stdout が閉じたら（サーバが終了）、時間切れまで待たずにすぐ落ちる。"""
+    _spawning(smoke_check, monkeypatch, _FakeProcess([_reply(1, {})], stderr="boom"))
+    monkeypatch.setattr(smoke_check, "RESPONSE_TIMEOUT_SECONDS", 60.0)
+    started = time.monotonic()
+    with pytest.raises(AssertionError, match=r"1/2 件しか返りませんでした。"):
+        smoke_check._exchange([smoke_check._request(1, "a"), smoke_check._request(2, "b")])
+    assert time.monotonic() - started < 5
+
+
+def test_send_ignores_a_server_that_already_exited(smoke_check: types.ModuleType) -> None:
+    """N9: サーバが先に終了して stdin が壊れていても _send は例外にしない（失敗は読み取り側が応答の欠落として書く）。"""
+    process = _FakeProcess([])
+    process.stdin.broken = True
+    smoke_check._send(process, smoke_check._request(1, "a"))
+    assert process.stdin.written == []
+
+
+def test_stop_ignores_a_broken_stdin(smoke_check: types.ModuleType) -> None:
+    """N10: stdin を閉じるときに壊れていても、例外にせず終了を待って終わる。"""
+    process = _FakeProcess([], hang=True)
+    process.stdin.broken = True
+    smoke_check._stop(process)
+    assert (process.stdin.closed, process.killed) == (True, True)
+
+
+def test_exchange_names_missing_mcp_when_server_died_before_write(
+    smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """N11: 起動直後に mcp を import できず落ちたサーバへ書いても、BrokenPipe を漏らさず mcp 未導入を名指しして落とす。"""
+    process = _spawning(
+        smoke_check, monkeypatch, _FakeProcess([], stderr="ModuleNotFoundError: No module named 'mcp'")
+    )
+    process.stdin.broken = True
+    with pytest.raises(AssertionError, match="mcp が入っていません"):
+        smoke_check._exchange([smoke_check._request(1, "a")])
 
 
 _INPUT_REQUIRED = {"resultType": "input_required", "inputRequests": {"confirm": {}}, "requestState": "state-1"}
