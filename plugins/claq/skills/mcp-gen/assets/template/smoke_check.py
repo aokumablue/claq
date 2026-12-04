@@ -151,12 +151,13 @@ def _stop(process: subprocess.Popen) -> None:
 
 
 # 応答が欠けたときの調べる先。stderr が空のとき（ツールがプロセスごと終了した・返らない）は
-# 件数だけでは直す先が分からないため、FAIL に添える。
-MISSING_RESPONSE_HINT = (
-    "サーバが応答の前に終了したか、時間内に応答しませんでした。stderr の最後の行が落ちた箇所です。"
-    "stderr が空なら、server.py のツール関数がプロセスを終了していないか（sys.exit・os._exit）、"
-    "RESPONSE_TIMEOUT_SECONDS 内に返らない処理が無いかを確かめてください"
+# 件数だけでは直す先が分からないため、FAIL に添える。終了と時間切れは別の原因なので、
+# どちらか一方と分かる経路（stdout が閉じた・待って時間切れ）では片方だけを書く。
+EXITED_HINT = (
+    "サーバが応答の前に終了しました。stderr の最後の行が落ちた箇所です。"
+    "stderr が空なら、server.py のツール関数がプロセスを終了していないか（sys.exit・os._exit）を確かめてください"
 )
+TIMEOUT_HINT = "RESPONSE_TIMEOUT_SECONDS 内に返らない処理（無限ループ・外部呼び出しの待ち）が無いかを確かめてください"
 
 
 def _stderr_tail(process: subprocess.Popen) -> str:
@@ -235,7 +236,7 @@ def _exchange(requests: list[dict]) -> dict[int, dict]:
 
     stderr_tail = _stderr_tail(process)
     _assert_server_has_mcp(stderr_tail)
-    assert got_all, f"応答が {len(responses)}/{len(requests)} 件しか返りませんでした。{MISSING_RESPONSE_HINT}\nstderr:\n{stderr_tail}"
+    assert got_all, f"応答が {len(responses)}/{len(requests)} 件しか返りませんでした。{EXITED_HINT}\n{TIMEOUT_HINT}\nstderr:\n{stderr_tail}"
     return responses
 
 
@@ -419,6 +420,9 @@ def elicit_round_trip(
 def _read_result(process: subprocess.Popen) -> dict:
     """サーバの stdout から応答を 1 行読み、その result を返す。
 
+    読み取りは別スレッドで行い、`RESPONSE_TIMEOUT_SECONDS` で待ちを打ち切る
+    （サーバが生きたまま返さないと、`for line in stdout` は永久に塞がるため）。
+
     Args:
         process: 起動済みのサーバプロセス。
 
@@ -426,12 +430,25 @@ def _read_result(process: subprocess.Popen) -> dict:
         応答の result オブジェクト。
 
     Raises:
-        AssertionError: 応答が来ないまま stdout が閉じたとき。
+        AssertionError: 応答が来ないまま stdout が閉じたとき、または時間内に応答が来なかったとき。
     """
-    for line in process.stdout:
-        if line.strip():
-            return json.loads(line)["result"]
-    raise AssertionError(f"応答が返りませんでした。{MISSING_RESPONSE_HINT}\nstderr:\n{_stderr_tail(process)}")
+    lines: list[str] = []
+
+    def _read() -> None:
+        """空でない最初の 1 行を取り出す（stdout が閉じれば何も取らずに終わる）。"""
+        for line in process.stdout:
+            if line.strip():
+                lines.append(line)
+                return
+
+    reader = threading.Thread(target=_read, daemon=True)
+    reader.start()
+    reader.join(timeout=RESPONSE_TIMEOUT_SECONDS)
+    # 生きたサーバの stderr は読み切れず塞がるので、時間切れでは読まない（呼び出し元の finally がサーバを止める）
+    assert not reader.is_alive(), f"{RESPONSE_TIMEOUT_SECONDS} 秒以内に応答が返りませんでした。{TIMEOUT_HINT}"
+    if not lines:
+        raise AssertionError(f"応答が返りませんでした。{EXITED_HINT}\nstderr:\n{_stderr_tail(process)}")
+    return json.loads(lines[0])["result"]
 
 
 def _assert_happy_call_succeeded(result: dict) -> None:

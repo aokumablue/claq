@@ -102,11 +102,12 @@
 # | ID | 状況                                                    | 期待値                                              | 備考                         |
 # |----|---------------------------------------------------------|-----------------------------------------------------|------------------------------|
 # | N1 | 空行・id の無い通知を挟んで全応答が揃う                 | id → 応答を返し、要求を 1 行ずつ書いて最後に stdin を閉じる | `if not stripped`・`"id" in` |
-# | N2 | 応答が足りないまま時間切れ                              | 件数・調べる先・stderr を書いて落とす               | `assert got_all`             |
+# | N2 | 応答が足りないまま時間切れ                              | 件数・終了と時間切れの両方の調べる先・stderr を書いて落とす | `assert got_all`     |
 # | N3 | stderr が mcp の ModuleNotFoundError                    | 件数より先に interpreter を名指しして落とす         | `_assert_server_has_mcp`     |
 # | N4 | サーバが 10 秒で終わらない                              | kill する                                           | TimeoutExpired               |
 # | N5 | _read_result の stdout に空行の後の応答                 | 最初の応答の result                                 |                              |
-# | N6 | _read_result の stdout が応答なしで閉じる               | 調べる先と stderr を書いて落とす                    |                              |
+# | N6 | _read_result の stdout が応答なしで閉じる               | 終了の調べる先（時間切れは書かない）と stderr を書いて落とす | `for line in`        |
+# | N7 | _read_result の stdout が閉じも返りもしない             | 時間切れの調べる先を書いて落とす（stderr は読まない） | `thread.is_alive()`  |
 #
 # O. 関数: smoke_check.elicit_round_trip
 # | ID | 事前呼び出し・1 往復目・応答                             | 期待値                                                     | 備考                        |
@@ -179,9 +180,11 @@ import io
 import json
 import subprocess
 import sys
+import threading
 import types
 import unittest
 import warnings
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -606,12 +609,12 @@ def test_exchange_collects_replies_by_id(smoke_check: types.ModuleType, monkeypa
 
 
 def test_exchange_fails_when_replies_are_missing(smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    """N2: 時間内に応答が揃わなければ、揃った件数・調べる先（sys.exit・os._exit・時間切れ）・サーバの stderr を書いて落とす。"""
+    """N2: 時間内に応答が揃わなければ、揃った件数・終了と時間切れの両方の調べる先・サーバの stderr を書いて落とす。"""
     _spawning(smoke_check, monkeypatch, _FakeProcess([_reply(1, {})], stderr="boom"))
     monkeypatch.setattr(smoke_check, "RESPONSE_TIMEOUT_SECONDS", 0.01)
     with pytest.raises(AssertionError, match=r"1/2 件しか返りませんでした。") as raised:
         smoke_check._exchange([smoke_check._request(1, "a"), smoke_check._request(2, "b")])
-    assert str(raised.value).endswith(f"{smoke_check.MISSING_RESPONSE_HINT}\nstderr:\nboom")
+    assert str(raised.value).endswith(f"{smoke_check.EXITED_HINT}\n{smoke_check.TIMEOUT_HINT}\nstderr:\nboom")
 
 
 def test_exchange_names_missing_mcp_first(smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -635,10 +638,33 @@ def test_read_result_skips_blank_lines(smoke_check: types.ModuleType) -> None:
 
 
 def test_read_result_fails_without_reply(smoke_check: types.ModuleType) -> None:
-    """N6: 応答が来ないまま stdout が閉じたら、調べる先と stderr を書いて落とす。"""
+    """N6: 応答が来ないまま stdout が閉じたら、終了の調べる先と stderr を書いて落とす（待ってはいないので時間切れは書かない）。"""
     with pytest.raises(AssertionError, match="応答が返りませんでした。") as raised:
         smoke_check._read_result(_FakeProcess(["\n"], stderr="Traceback"))
-    assert str(raised.value).endswith(f"{smoke_check.MISSING_RESPONSE_HINT}\nstderr:\nTraceback")
+    assert str(raised.value).endswith(f"{smoke_check.EXITED_HINT}\nstderr:\nTraceback")
+    assert smoke_check.TIMEOUT_HINT not in str(raised.value)
+
+
+def test_read_result_fails_when_server_never_replies(smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """N7: サーバが生きたまま返さなければ、永久に待たず時間切れの調べる先を書いて落とす（生きたサーバの stderr は読むと塞がるので読まない）。"""
+    release = threading.Event()
+
+    def _silent() -> Iterator[str]:
+        """release されるまで 1 行も返さず、その後に閉じる stdout。"""
+        release.wait()
+        return
+        yield ""
+
+    process = _FakeProcess([], stderr="never read")
+    process.stdout = _silent()
+    monkeypatch.setattr(smoke_check, "RESPONSE_TIMEOUT_SECONDS", 0.01)
+    try:
+        with pytest.raises(AssertionError, match="秒以内に応答が返りませんでした。") as raised:
+            smoke_check._read_result(process)
+    finally:
+        release.set()
+    assert str(raised.value).endswith(smoke_check.TIMEOUT_HINT)
+    assert "stderr" not in str(raised.value)
 
 
 _INPUT_REQUIRED = {"resultType": "input_required", "inputRequests": {"confirm": {}}, "requestState": "state-1"}
