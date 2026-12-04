@@ -92,7 +92,7 @@
 # | I4 | 内容次第で保護するファイル      | Edit / Write を案内                  |      |
 # | I5 | それ以外（linter 設定・実行中のプラグイン） | `blocked_message_for_file`  |      |
 # | I6 | 内容次第で保護するファイル      | Edit / Write が止める範囲を Write 側の BLOCK 文面と同じ語で書く | 弱める変更だけを止めると約束しない |
-# | I7 | ホスト設定                      | Edit / Write が止める範囲を Write 側の BLOCK 文面と同じ語で書く | フック制御の文言にしない |
+# | I7 | ホスト設定                      | Edit / Write が止める範囲を Write 側の BLOCK 文面と同じ語で書く | フック制御の文言にしない。語は `hook_common.HOST_SETTINGS_GUARDED_SCOPE` の 1 か所 |
 #
 # J. 関数: claq.hooks.bash_config_protection.main
 # | ID  | stdin                                         | 期待 exit | 備考                                       |
@@ -708,10 +708,11 @@ def test_conditional_bash_message_matches_write_side_scope() -> None:
 
 def test_host_settings_bash_message_matches_write_side_scope() -> None:
     """I7: ホスト設定への Bash の案内文は、Edit / Write が止める範囲を Write 側の BLOCK 文面と同じ語で書く（フック制御の文言で一律に断らない）。"""
-    from claq.hooks import conditional_protection
+    from claq.hooks import conditional_protection, hook_common
 
     scope = "(hooks, enabledPlugins/disabledPlugins, disableAllHooks, env CLAQ_PYTHON/PATH/PYTHONPATH/PYTHONHOME)"
     message = bash_config_protection._blocked_message(".claude/settings.json")
+    assert hook_common.HOST_SETTINGS_GUARDED_SCOPE == scope
     assert scope in conditional_protection._settings_blocked_message(".claude/settings.json")
     assert scope in message
     assert "It decides whether git hooks" not in message

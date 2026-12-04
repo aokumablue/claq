@@ -74,6 +74,7 @@ from claq.hooks.heredoc import strip_data_heredoc_bodies
 from claq.hooks.hook_common import (
     ALWAYS_MUTATING_EDIT_EXECUTABLES,
     DIRECTORY_CHANGE_COMMANDS,
+    HOST_SETTINGS_GUARDED_SCOPE,
     INPLACE_EDIT_EXECUTABLES,
     WINDOWS_WRITE_COMMAND_ALIASES,
     WRAPPER_CHDIR_LONG_OPTION,
@@ -729,8 +730,7 @@ def _blocked_host_settings_message(display_name: str) -> str:
         "hook cannot inspect what a shell command writes. Use the Edit or Write tool instead: "
         "it compares the whole file before and after, allows other settings (model, permissions, "
         "other env entries), and blocks only a setting that can disable the protection hooks "
-        "(hooks, enabledPlugins/disabledPlugins, disableAllHooks, env CLAQ_PYTHON/PATH/PYTHONPATH/PYTHONHOME) "
-        "(ask the user to make those)."
+        f"{HOST_SETTINGS_GUARDED_SCOPE} (ask the user to make those)."
     )
 
 
