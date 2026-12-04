@@ -226,11 +226,15 @@ def _exchange(requests: list[dict]) -> dict[int, dict]:
                 complete.set()
                 return
 
-    threading.Thread(target=_read, daemon=True).start()
+    reader = threading.Thread(target=_read, daemon=True)
+    reader.start()
     try:
         for request in requests:
             _send(process, request)
-        got_all = complete.wait(timeout=RESPONSE_TIMEOUT_SECONDS)
+        # 読み取りは全応答が揃うか stdout が閉じる（サーバが終了する）と終わる。終了したサーバの
+        # 応答はもう増えないので、時間切れまで待たずにここで切り上げる。
+        reader.join(timeout=RESPONSE_TIMEOUT_SECONDS)
+        got_all = complete.is_set()
     finally:
         _stop(process)
 

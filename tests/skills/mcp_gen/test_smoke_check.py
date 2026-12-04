@@ -107,6 +107,7 @@
 # | N4 | サーバが 10 秒で終わらない                              | kill する                                           | TimeoutExpired               |
 # | N5 | _read_result の stdout に空行の後の応答                 | 最初の応答の result                                 |                              |
 # | N6 | _read_result の stdout が応答なしで閉じる               | 終了の調べる先（時間切れは書かない）と stderr を書いて落とす | `for line in`        |
+# | N8 | 応答が足りないまま stdout が閉じる（サーバが終了）      | 時間切れまで待たずにすぐ落ちる                      | `reader.join`        |
 # | N7 | _read_result の stdout が閉じも返りもしない             | 時間切れの調べる先を書いて落とす（stderr は読まない） | `thread.is_alive()`  |
 #
 # O. 関数: smoke_check.elicit_round_trip
@@ -181,6 +182,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 import types
 import unittest
 import warnings
@@ -615,6 +617,16 @@ def test_exchange_fails_when_replies_are_missing(smoke_check: types.ModuleType, 
     with pytest.raises(AssertionError, match=r"1/2 件しか返りませんでした。") as raised:
         smoke_check._exchange([smoke_check._request(1, "a"), smoke_check._request(2, "b")])
     assert str(raised.value).endswith(f"{smoke_check.EXITED_HINT}\n{smoke_check.TIMEOUT_HINT}\nstderr:\nboom")
+
+
+def test_exchange_fails_fast_when_server_exits(smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """N8: 応答が足りないまま stdout が閉じたら（サーバが終了）、時間切れまで待たずにすぐ落ちる。"""
+    _spawning(smoke_check, monkeypatch, _FakeProcess([_reply(1, {})], stderr="boom"))
+    monkeypatch.setattr(smoke_check, "RESPONSE_TIMEOUT_SECONDS", 60.0)
+    started = time.monotonic()
+    with pytest.raises(AssertionError, match=r"1/2 件しか返りませんでした。"):
+        smoke_check._exchange([smoke_check._request(1, "a"), smoke_check._request(2, "b")])
+    assert time.monotonic() - started < 5
 
 
 def test_exchange_names_missing_mcp_first(smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
