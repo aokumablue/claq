@@ -61,7 +61,6 @@ from claq.hooks.config_protection import (
     GIT_CONFIG_DISPLAY_NAMES,
     PROTECTED_FILES,
     blocked_message_for_file,
-    hook_control_blocked_message,
     protected_path_display_name,
     protected_path_segment,
     repo_git_config_path,
@@ -712,6 +711,29 @@ def _blocked_conditional_file_message(display_name: str) -> str:
     )
 
 
+def _blocked_host_settings_message(display_name: str) -> str:
+    """ホスト設定（``.claude/settings.json`` 等）への Bash 経由の書込みブロック時の理由メッセージを生成する。
+
+    フック制御の文言（「変更は不可、利用者に頼め」）だと、Write なら通る permissions・model 等の
+    変更までエージェントが諦める。Edit/Write は変更前後の全文を比べて保護対象の設定だけを止めるため、
+    その経路を案内し、止める範囲は Write 側の BLOCK 文面と同じ語で書く。
+
+    Args:
+        display_name: ブロックされたファイルの表示名。
+
+    Returns:
+        ブロック理由の文字列。
+    """
+    return (
+        f"[Hook] BLOCKED: Writing to {display_name} via Bash is not allowed, because the "
+        "hook cannot inspect what a shell command writes. Use the Edit or Write tool instead: "
+        "it compares the whole file before and after, allows other settings (model, permissions, "
+        "other env entries), and blocks only a setting that can disable the protection hooks "
+        "(hooks, enabledPlugins/disabledPlugins, disableAllHooks, env CLAQ_PYTHON/PATH/PYTHONPATH/PYTHONHOME) "
+        "(ask the user to make those)."
+    )
+
+
 def _blocked_message(found: str) -> str:
     """保護対象の表示名に対応するブロック理由を選ぶ。
 
@@ -726,7 +748,7 @@ def _blocked_message(found: str) -> str:
     if found.startswith("~/"):
         return _blocked_home_log_message(found)
     if found in HOST_SETTINGS_DISPLAY_NAMES:
-        return hook_control_blocked_message(found)
+        return _blocked_host_settings_message(found)
     if normalize_protected_name(found) in CONDITIONALLY_PROTECTED_FILES:
         return _blocked_conditional_file_message(found)
     return blocked_message_for_file(found)

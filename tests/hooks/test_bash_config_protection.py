@@ -88,10 +88,11 @@
 # |----|---------------------------------|--------------------------------------|------|
 # | I1 | git config の表示名             | `git config <key> <value>` を案内    |      |
 # | I2 | `~/` で始まる                   | プロンプト注入の永続化経路           |      |
-# | I3 | ホスト設定                      | フック制御の文言                     |      |
+# | I3 | ホスト設定                      | Edit / Write を案内                  | Write は permissions 等を通すので、利用者に頼めとだけ書かない |
 # | I4 | 内容次第で保護するファイル      | Edit / Write を案内                  |      |
 # | I5 | それ以外（linter 設定・実行中のプラグイン） | `blocked_message_for_file`  |      |
 # | I6 | 内容次第で保護するファイル      | Edit / Write が止める範囲を Write 側の BLOCK 文面と同じ語で書く | 弱める変更だけを止めると約束しない |
+# | I7 | ホスト設定                      | Edit / Write が止める範囲を Write 側の BLOCK 文面と同じ語で書く | フック制御の文言にしない |
 #
 # J. 関数: claq.hooks.bash_config_protection.main
 # | ID  | stdin                                         | 期待 exit | 備考                                       |
@@ -683,7 +684,7 @@ def test_malformed_fallback_covers_destructive_verbs(raw_input: str, denied: boo
     [
         _p("I1", "git-config", ".git/config", "`git config <key> <value>`"),
         _p("I2", "home-log", "~/.claq/logs", "prompt-injection"),
-        _p("I3", "host-settings", ".claude/settings.json", "It decides whether git hooks"),
+        _p("I3", "host-settings", ".claude/settings.json", "Use the Edit or Write tool instead"),
         _p("I4", "conditional", "pyproject.toml", "Use the Edit or Write tool instead"),
         _p("I5", "linter", "ruff.toml", "Fix the source code"),
         _p("I5", "running-plugin", "runtime/", "running claq plugin"),
@@ -703,6 +704,17 @@ def test_conditional_bash_message_matches_write_side_scope() -> None:
     assert scope in conditional_protection._conditional_blocked_message("pyproject.toml")
     assert scope in message
     assert "weaken" not in message
+
+
+def test_host_settings_bash_message_matches_write_side_scope() -> None:
+    """I7: ホスト設定への Bash の案内文は、Edit / Write が止める範囲を Write 側の BLOCK 文面と同じ語で書く（フック制御の文言で一律に断らない）。"""
+    from claq.hooks import conditional_protection
+
+    scope = "(hooks, enabledPlugins/disabledPlugins, disableAllHooks, env CLAQ_PYTHON/PATH/PYTHONPATH/PYTHONHOME)"
+    message = bash_config_protection._blocked_message(".claude/settings.json")
+    assert scope in conditional_protection._settings_blocked_message(".claude/settings.json")
+    assert scope in message
+    assert "It decides whether git hooks" not in message
 
 
 def test_main_blocks_when_stdin_is_unreadable(
@@ -753,7 +765,7 @@ _BLOCKED_PYPROJECT = "BLOCKED: Writing to pyproject.toml via Bash is not allowed
             json.dumps(_bash("printf x > ~/.claude/settings.json")),
             False,
             2,
-            ["BLOCKED: Modifying .claude/settings.json is not allowed. It decides whether git hooks"],
+            ["BLOCKED: Writing to .claude/settings.json via Bash is not allowed", "Use the Edit or Write tool instead"],
         ),
         _p("J10", "non-protected-write", json.dumps(_bash("printf x > notes.txt")), False, 0, []),
         _p("J10", "read-only", json.dumps(_bash("cat pyproject.toml")), False, 0, []),
