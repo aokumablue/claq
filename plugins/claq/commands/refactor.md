@@ -40,7 +40,8 @@ command: /refactor
 
 1. `effective_scope = scope_files − Skip Rules の file 集合`
    - `CAUTION` のファイルは除外しない。`CAUTION` は公開 API・外部 I/O を含むだけで付くリスク表示で、verify を持ちリバートできる（リバートできないものは Skip Rules に入る）。除外すると公開関数を持つ大半のファイルが対象外になる
-2. `effective_scope` が空なら、1 件も編集せずに `BLOCKED: effective scope が空です（Skip Rules: {file 一覧}）` として終える（リバートできない問題を final gate まで持ち越すと、変更が残ったまま止まるため）
+2. `effective_scope` が空なら、1 件も編集せずに `BLOCKED: effective scope が空です（Skip Rules: {file: reason の一覧}）` として終える（リバートできない問題を final gate まで持ち越すと、変更が残ったまま止まるため）
+   - 理由が `no-tests` のファイルがあれば、続けて「`/test-gen {そのファイル}` でテストを足してから再実行してください」と書く（テストが無いと等価性を示せず、利用者が次に打つ手はテストの追加だけなので）
 
 ## ステップ2: baseline
 
@@ -155,7 +156,7 @@ Simplified: {simplified} files
 Perf fixed: {perf_fixed} files
 Reverted:   {reverted} files
 Caution:    {effective_scope のうち CAUTION のファイル / なし}
-Skipped:    {Skip Rules で除外したファイルと、code-refiner が UNKNOWN とした候補}
+Skipped:    {Skip Rules で除外したファイルと理由（`no-tests` には `/test-gen` を添える）、code-refiner が UNKNOWN とした候補}
 Issues:     CRITICAL {c} / HIGH {h} / MEDIUM {m} / LOW {l} / INFO {i}
 ──────────────────────────────
 Final Gate: PASS / BLOCKED
