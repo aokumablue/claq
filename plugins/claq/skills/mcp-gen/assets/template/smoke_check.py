@@ -150,6 +150,15 @@ def _stop(process: subprocess.Popen) -> None:
         process.kill()
 
 
+# 応答が欠けたときの調べる先。stderr が空のとき（ツールがプロセスごと終了した・返らない）は
+# 件数だけでは直す先が分からないため、FAIL に添える。
+MISSING_RESPONSE_HINT = (
+    "サーバが応答の前に終了したか、時間内に応答しませんでした。stderr の最後の行が落ちた箇所です。"
+    "stderr が空なら、server.py のツール関数がプロセスを終了していないか（sys.exit・os._exit）、"
+    "RESPONSE_TIMEOUT_SECONDS 内に返らない処理が無いかを確かめてください"
+)
+
+
 def _stderr_tail(process: subprocess.Popen) -> str:
     """サーバの stderr の末尾 2000 文字を返す。
 
@@ -226,7 +235,7 @@ def _exchange(requests: list[dict]) -> dict[int, dict]:
 
     stderr_tail = _stderr_tail(process)
     _assert_server_has_mcp(stderr_tail)
-    assert got_all, f"応答が {len(responses)}/{len(requests)} 件しか返りませんでした。stderr:\n{stderr_tail}"
+    assert got_all, f"応答が {len(responses)}/{len(requests)} 件しか返りませんでした。{MISSING_RESPONSE_HINT}\nstderr:\n{stderr_tail}"
     return responses
 
 
@@ -422,7 +431,7 @@ def _read_result(process: subprocess.Popen) -> dict:
     for line in process.stdout:
         if line.strip():
             return json.loads(line)["result"]
-    raise AssertionError(f"応答が返りませんでした。stderr:\n{_stderr_tail(process)}")
+    raise AssertionError(f"応答が返りませんでした。{MISSING_RESPONSE_HINT}\nstderr:\n{_stderr_tail(process)}")
 
 
 def _assert_happy_call_succeeded(result: dict) -> None:

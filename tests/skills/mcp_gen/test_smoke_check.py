@@ -102,11 +102,11 @@
 # | ID | 状況                                                    | 期待値                                              | 備考                         |
 # |----|---------------------------------------------------------|-----------------------------------------------------|------------------------------|
 # | N1 | 空行・id の無い通知を挟んで全応答が揃う                 | id → 応答を返し、要求を 1 行ずつ書いて最後に stdin を閉じる | `if not stripped`・`"id" in` |
-# | N2 | 応答が足りないまま時間切れ                              | 件数と stderr を書いて落とす                        | `assert got_all`             |
+# | N2 | 応答が足りないまま時間切れ                              | 件数・調べる先・stderr を書いて落とす               | `assert got_all`             |
 # | N3 | stderr が mcp の ModuleNotFoundError                    | 件数より先に interpreter を名指しして落とす         | `_assert_server_has_mcp`     |
 # | N4 | サーバが 10 秒で終わらない                              | kill する                                           | TimeoutExpired               |
 # | N5 | _read_result の stdout に空行の後の応答                 | 最初の応答の result                                 |                              |
-# | N6 | _read_result の stdout が応答なしで閉じる               | stderr を書いて落とす                               |                              |
+# | N6 | _read_result の stdout が応答なしで閉じる               | 調べる先と stderr を書いて落とす                    |                              |
 #
 # O. 関数: smoke_check.elicit_round_trip
 # | ID | 事前呼び出し・1 往復目・応答                             | 期待値                                                     | 備考                        |
@@ -606,11 +606,12 @@ def test_exchange_collects_replies_by_id(smoke_check: types.ModuleType, monkeypa
 
 
 def test_exchange_fails_when_replies_are_missing(smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    """N2: 時間内に応答が揃わなければ、揃った件数とサーバの stderr を書いて落とす。"""
+    """N2: 時間内に応答が揃わなければ、揃った件数・調べる先（sys.exit・os._exit・時間切れ）・サーバの stderr を書いて落とす。"""
     _spawning(smoke_check, monkeypatch, _FakeProcess([_reply(1, {})], stderr="boom"))
     monkeypatch.setattr(smoke_check, "RESPONSE_TIMEOUT_SECONDS", 0.01)
-    with pytest.raises(AssertionError, match=r"1/2 件しか返りませんでした。stderr:\nboom"):
+    with pytest.raises(AssertionError, match=r"1/2 件しか返りませんでした。") as raised:
         smoke_check._exchange([smoke_check._request(1, "a"), smoke_check._request(2, "b")])
+    assert str(raised.value).endswith(f"{smoke_check.MISSING_RESPONSE_HINT}\nstderr:\nboom")
 
 
 def test_exchange_names_missing_mcp_first(smoke_check: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -634,9 +635,10 @@ def test_read_result_skips_blank_lines(smoke_check: types.ModuleType) -> None:
 
 
 def test_read_result_fails_without_reply(smoke_check: types.ModuleType) -> None:
-    """N6: 応答が来ないまま stdout が閉じたら、stderr を書いて落とす。"""
-    with pytest.raises(AssertionError, match="応答が返りませんでした。stderr:\nTraceback"):
+    """N6: 応答が来ないまま stdout が閉じたら、調べる先と stderr を書いて落とす。"""
+    with pytest.raises(AssertionError, match="応答が返りませんでした。") as raised:
         smoke_check._read_result(_FakeProcess(["\n"], stderr="Traceback"))
+    assert str(raised.value).endswith(f"{smoke_check.MISSING_RESPONSE_HINT}\nstderr:\nTraceback")
 
 
 _INPUT_REQUIRED = {"resultType": "input_required", "inputRequests": {"confirm": {}}, "requestState": "state-1"}
