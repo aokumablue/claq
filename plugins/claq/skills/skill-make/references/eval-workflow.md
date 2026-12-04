@@ -51,7 +51,7 @@ Execute this task:
 各サブエージェントのタスクが終わると、通知に `total_tokens`・`tool_uses`・`duration_ms` が含まれる。
 
 - 通知の値は通知でしか取れないので、届いたらすぐ run ディレクトリの `timing.json` に保存する（形式は `schemas.md`。後でまとめて処理しない）
-- サブエージェントの最終応答も同じ run ディレクトリの `transcript.md` へ保存する（grader の `transcript_path` に渡す）
+- サブエージェントの最終応答も同じ run ディレクトリの `transcript.md` へ、要約・整形・見出しの追加をせず原文のまま保存する（grader の `transcript_path` に渡す。grader はこれを実行の証跡として判定するので、要約すると skill-make の解釈が証跡になる）
 
 ## 4. grading して集計し、分析する
 
