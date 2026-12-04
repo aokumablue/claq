@@ -295,6 +295,12 @@ DIRECTORY_CHANGE_COMMANDS = frozenset(
 # そのファイルが lint 設定の判定に回って全文比較が効かない。
 HOST_SETTINGS_FILES = ("settings.json", "settings.local.json")
 
+# Edit / Write がホスト設定で止める範囲の語。Write 側（`conditional_protection`）と Bash 側
+# （`bash_config_protection`）の BLOCK 文面が同じ語で止める範囲を伝えるため 1 か所に持つ。
+HOST_SETTINGS_GUARDED_SCOPE = (
+    "(hooks, enabledPlugins/disabledPlugins, disableAllHooks, env CLAQ_PYTHON/PATH/PYTHONPATH/PYTHONHOME)"
+)
+
 # wrapper の作業ディレクトリ指定（``env -C <dir>`` / ``env --chdir[=]<dir>`` / ``sudo -D <dir>`` /
 # ``sudo --chdir[=]<dir>``）。`DIRECTORY_CHANGE_COMMANDS` と同じく cwd を動かす。
 # `bash_config_protection`（cwd 基準の解決を信用するか）と `pre_bash_commit_quality`（commit の対象

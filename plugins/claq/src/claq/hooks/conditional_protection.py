@@ -23,7 +23,13 @@ from claq.hooks.edit_text import (
     text_after_edit,
 )
 from claq.hooks.git_config_text import GitConfigParseError, adds_sensitive_entries
-from claq.hooks.hook_common import ASK_USER_INSTEAD, HOST_SETTINGS_FILES, memoized_in_scan, normalize_protected_name
+from claq.hooks.hook_common import (
+    ASK_USER_INSTEAD,
+    HOST_SETTINGS_FILES,
+    HOST_SETTINGS_GUARDED_SCOPE,
+    memoized_in_scan,
+    normalize_protected_name,
+)
 from claq.lib.stdin_io import MAX_STDIN_BYTES
 
 # `typing` の import は約 1 ms かかり、このモジュールを遅延 import する Edit/Write ごとに載る。注釈は `from __future__ import annotations` で評価されないので、型検査器にだけ見せる。
@@ -340,7 +346,7 @@ def _settings_blocked_message(file_name: str) -> str:
     """
     return (
         f"BLOCKED: The change to {file_name} changes a setting that can disable the protection hooks "
-        "(hooks, enabledPlugins/disabledPlugins, disableAllHooks, env CLAQ_PYTHON/PATH/PYTHONPATH/PYTHONHOME). "
+        f"{HOST_SETTINGS_GUARDED_SCOPE}. "
         f"Other settings (model, permissions, other env entries) can be changed freely. {ASK_USER_INSTEAD}"
     )
 
