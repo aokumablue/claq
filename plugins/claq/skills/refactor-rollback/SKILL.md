@@ -24,7 +24,7 @@ preflight は、複数ファイルにまたがる変更・並列サブエージ�
 3. 検証コマンドの紐付け: 各ファイルの `verify` には、そのファイルが属する `groups[i]` と同じ添字の `tests.group[i]` を使う
    - 同じグループのファイルは同じコマンドを共有する。`tests.group[0]` を全ファイルへ割り当てるような選び方はしない
    - `tests.group` が空配列、`tests.group[i]` が空文字列、または添字が範囲外なら、`verify` は `NOT_AVAILABLE` にする
-     - File Rules に残したうえで Skip Rules にも記録する。実行できない検証を実行できるかのように出力しない
+     - File Rules に残したうえで Skip Rules にも理由 `no-tests` で記録する。実行できない検証を実行できるかのように出力しない
    - `tests.baseline` / `tests.final` は Blueprint 全体の前後で使うもので、個々の File Rule には割り当てない
 4. 復旧順序: `deps` をトポロジカル順に解決し、リバートは依存の逆順で行う
    - 循環依存に属するファイルは Skip Rules に `cyclic-dependency` として記録する
